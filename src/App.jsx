@@ -28,6 +28,9 @@ function App() {
   const [teamError, setTeamError] = useState('')
   const [submissionBusyId, setSubmissionBusyId] = useState(null)
   const [submissionMessages, setSubmissionMessages] = useState({})
+  const [reviewSubmissions, setReviewSubmissions] = useState([])
+  const [reviewLoading, setReviewLoading] = useState(false)
+  const [reviewError, setReviewError] = useState('')
   const [fullName, setFullName] = useState('')
   const [authError, setAuthError] = useState('')
   const [notice, setNotice] = useState('')
@@ -328,6 +331,64 @@ function App() {
     }
   }
 
+  async function loadReviewSubmissions(game) {
+    setReviewLoading(true)
+    setReviewError('')
+    try {
+      const { data: submissions, error } = await supabase
+        .from('team_submissions')
+        .select('*')
+        .eq('game_id', game.id)
+        .order('created_at', { ascending: false })
+      if (error) throw error
+
+      const teamIds = [...new Set((submissions || []).map(item => item.team_id))]
+      const checkpointIds = [...new Set((submissions || []).map(item => item.checkpoint_id))]
+      const [{ data: teams, error: teamsError }, { data: checkpoints, error: checkpointsError }] = await Promise.all([
+        teamIds.length ? supabase.from('teams').select('id, team_name').in('id', teamIds) : Promise.resolve({ data: [], error: null }),
+        checkpointIds.length ? supabase.from('checkpoints').select('id, title, score').in('id', checkpointIds) : Promise.resolve({ data: [], error: null })
+      ])
+      if (teamsError) throw teamsError
+      if (checkpointsError) throw checkpointsError
+
+      const teamById = Object.fromEntries((teams || []).map(item => [item.id, item]))
+      const checkpointById = Object.fromEntries((checkpoints || []).map(item => [item.id, item]))
+      const enriched = await Promise.all((submissions || []).map(async item => {
+        const { data: photo, error: photoError } = await supabase.storage
+          .from('carvibe-evidence')
+          .createSignedUrl(item.photo_path, 3600)
+        return {
+          ...item,
+          team_name: teamById[item.team_id]?.team_name || 'Команда',
+          checkpoint_title: checkpointById[item.checkpoint_id]?.title || 'Контрольная точка',
+          checkpoint_score: checkpointById[item.checkpoint_id]?.score || 0,
+          photo_url: photoError ? null : photo?.signedUrl
+        }
+      }))
+      setReviewSubmissions(enriched)
+    } catch (error) {
+      setReviewError(error.message || 'Не удалось загрузить заявки')
+    } finally {
+      setReviewLoading(false)
+    }
+  }
+
+  async function reviewSubmission(submission, decision) {
+    setReviewError('')
+    const { error } = await supabase.rpc('review_carvibe_submission', {
+      p_submission_id: submission.id,
+      p_decision: decision
+    })
+    if (error) {
+      setReviewError(error.message || 'Не удалось сохранить решение')
+      return
+    }
+    await loadReviewSubmissions(selectedGame)
+    setNotice(decision === 'approved'
+      ? `Заявка одобрена. Начислено баллов: ${submission.checkpoint_score}`
+      : 'Заявка отклонена.')
+  }
+
   async function signOutTeam() {
     setTeamSession(null)
     setTeamAccessToken('')
@@ -624,6 +685,32 @@ function App() {
                   <p className="map-hint">Метки пронумерованы в порядке прохождения. Линия соединяет точки маршрута.</p>
                 </section>
                 <div className="point-list">{(selectedGame.points || []).length === 0 ? <div className="empty-state">На маршруте пока нет точек. Добавь первую GPS-метку.</div> : selectedGame.points.map((point, index) => <article className="point-row" key={point.id}><span className="point-index">{String(index + 1).padStart(2, '0')}</span><div><b>{point.title}</b><small>{point.latitude}, {point.longitude} · {point.score} баллов · радиус {point.activation_radius} м</small>{point.task_description && <p>{point.task_description}</p>}</div><button className="row-action" disabled={saving || index === 0} onClick={() => movePoint(index, -1)}>↑ ВЫШЕ</button><button className="row-action" disabled={saving || index === selectedGame.points.length - 1} onClick={() => movePoint(index, 1)}>↓ НИЖЕ</button><button className="row-action" onClick={() => startEditPoint(point)}>ИЗМЕНИТЬ</button><button className="row-action" disabled={saving} onClick={() => deletePoint(point)}>УДАЛИТЬ</button></article>)}</div>
+                <section className="map-panel review-panel">
+                  <div className="map-panel-heading">
+                    <div><div className="section-kicker">CARVIBE / JUDGE DESK</div><h3>ПРОВЕРКА ФОТОГРАФИЙ</h3></div>
+                    <button className="primary-button compact" type="button" onClick={() => loadReviewSubmissions(selectedGame)} disabled={reviewLoading}>{reviewLoading ? 'ЗАГРУЖАЕМ…' : 'ОБНОВИТЬ ЗАЯВКИ'}</button>
+                  </div>
+                  {reviewError && <p className="join-error" role="alert">{reviewError}</p>}
+                  {reviewSubmissions.length === 0 ? <div className="empty-state">Нажми «Обновить заявки», чтобы посмотреть отправленные фотографии.</div> : (
+                    <div className="review-list">
+                      {reviewSubmissions.map(item => (
+                        <article className="point-row review-row" key={item.id}>
+                          <div className="game-info">
+                            <b>{item.team_name} · {item.checkpoint_title}</b>
+                            <span>{new Date(item.created_at).toLocaleString('ru-RU')} · {item.status === 'pending' ? 'ОЖИДАЕТ ПРОВЕРКИ' : item.status === 'approved' ? 'ОДОБРЕНО' : 'ОТКЛОНЕНО'}</span>
+                            {item.comment && <p>{item.comment}</p>}
+                            {item.photo_url ? <a href={item.photo_url} target="_blank" rel="noreferrer"><img src={item.photo_url} alt="Фотография задания команды" style={{ display: 'block', width: '100%', maxWidth: '420px', maxHeight: '420px', objectFit: 'contain', marginTop: '12px', borderRadius: '12px' }} /></a> : <small>Фотография недоступна для просмотра.</small>}
+                            <small>Баллы за точку: {item.checkpoint_score} · Начислено: {item.score_awarded || 0}</small>
+                          </div>
+                          {item.status === 'pending' && <div className="review-actions">
+                            <button className="primary-button compact" type="button" onClick={() => reviewSubmission(item, 'approved')}>ОДОБРИТЬ</button>
+                            <button className="row-action" type="button" onClick={() => reviewSubmission(item, 'rejected')}>ОТКЛОНИТЬ</button>
+                          </div>}
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </section>
               </div>
             ) : (
               <>
