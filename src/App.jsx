@@ -26,6 +26,8 @@ function App() {
   const [teamSession, setTeamSession] = useState(null)
   const [teamLoading, setTeamLoading] = useState(false)
   const [teamError, setTeamError] = useState('')
+  const [submissionBusyId, setSubmissionBusyId] = useState(null)
+  const [submissionMessages, setSubmissionMessages] = useState({})
   const [fullName, setFullName] = useState('')
   const [authError, setAuthError] = useState('')
   const [notice, setNotice] = useState('')
@@ -284,6 +286,48 @@ function App() {
     }
   }
 
+  async function submitCheckpoint(event, point) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const file = form.elements.photo?.files?.[0]
+    const comment = form.elements.comment?.value?.trim() || ''
+    if (!file) {
+      setSubmissionMessages(previous => ({ ...previous, [point.id]: 'Выбери фотографию перед отправкой.' }))
+      return
+    }
+    if (!file.type.startsWith('image/')) {
+      setSubmissionMessages(previous => ({ ...previous, [point.id]: 'Можно отправить только изображение.' }))
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setSubmissionMessages(previous => ({ ...previous, [point.id]: 'Фотография должна быть не больше 5 МБ.' }))
+      return
+    }
+    setSubmissionBusyId(point.id)
+    setSubmissionMessages(previous => ({ ...previous, [point.id]: '' }))
+    try {
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_')
+      const photoPath = `${teamSession.team.id}/${point.id}/${crypto.randomUUID()}-${safeName}`
+      const { error: uploadError } = await supabase.storage
+        .from('carvibe-evidence')
+        .upload(photoPath, file, { contentType: file.type, upsert: false })
+      if (uploadError) throw uploadError
+      const { error: submitError } = await supabase.rpc('submit_carvibe_checkpoint', {
+        p_access_token: teamAccessToken,
+        p_checkpoint_id: point.id,
+        p_photo_path: photoPath,
+        p_comment: comment || null
+      })
+      if (submitError) throw submitError
+      setSubmissionMessages(previous => ({ ...previous, [point.id]: 'Фотография отправлена! Ожидает проверки судьёй.' }))
+      form.reset()
+    } catch (error) {
+      setSubmissionMessages(previous => ({ ...previous, [point.id]: 'Не удалось отправить: ' + (error.message || 'ошибка') }))
+    } finally {
+      setSubmissionBusyId(null)
+    }
+  }
+
   async function signOutTeam() {
     setTeamSession(null)
     setTeamAccessToken('')
@@ -492,7 +536,7 @@ function App() {
               {(teamSession.checkpoints || []).length === 0 ? <div className="empty-state">Организатор ещё не добавил контрольные точки.</div> : teamSession.checkpoints.map((point, index) => (
                 <article className="team-task-card" key={point.id}>
                   <div className="team-task-number">{String(index + 1).padStart(2, '0')}</div>
-                  <div className="team-task-content"><div className="section-kicker">КОНТРОЛЬНАЯ ТОЧКА</div><h3>{point.title}</h3><p>{point.task_description || 'Задание для этой точки пока не добавлено.'}</p><div className="team-task-meta"><span>{point.score} БАЛЛОВ</span><span>РАДИУС {point.activation_radius} М</span></div></div>
+                  <div className="team-task-content"><div className="section-kicker">КОНТРОЛЬНАЯ ТОЧКА</div><h3>{point.title}</h3><p>{point.task_description || 'Задание для этой точки пока не добавлено.'}</p><div className="team-task-meta"><span>{point.score} БАЛЛОВ</span><span>РАДИУС {point.activation_radius} М</span></div><form className="editor-form team-submit-form" onSubmit={event => submitCheckpoint(event, point)}><label>ФОТОГРАФИЯ ВЫПОЛНЕННОГО ЗАДАНИЯ<input required type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" /></label><label>КОММЕНТАРИЙ (НЕОБЯЗАТЕЛЬНО)<textarea name="comment" rows="2" placeholder="Добавь пояснение к фотографии" /></label><button className="primary-button compact" type="submit" disabled={submissionBusyId === point.id}>{submissionBusyId === point.id ? 'ОТПРАВЛЯЕМ…' : 'ОТПРАВИТЬ НА ПРОВЕРКУ'}</button>{submissionMessages[point.id] && <p className="join-error" role="status">{submissionMessages[point.id]}</p>}</form></div>
                 </article>
               ))}
             </div>
