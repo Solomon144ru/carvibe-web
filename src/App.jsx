@@ -213,6 +213,32 @@ function App() {
     setNotice(editingPointId ? 'Изменения точки сохранены.' : 'Контрольная точка сохранена.')
   }
 
+  async function deletePoint(point) {
+    const confirmed = window.confirm(`Удалить точку «${point.title}»? Это действие нельзя отменить.`)
+    if (!confirmed || !selectedGame) return
+    setSaving(true)
+    const { error } = await supabase.from('checkpoints').delete().eq('id', point.id)
+    setSaving(false)
+    if (error) {
+      setNotice('Не удалось удалить точку: ' + error.message)
+      return
+    }
+    const updated = {
+      ...selectedGame,
+      points: selectedGame.points.filter(item => item.id !== point.id)
+    }
+    setSelectedGame(updated)
+    setGames(previous => previous.map(game => game.id === updated.id
+      ? { ...game, checkpoints: (game.checkpoints || []).filter(item => item.id !== point.id) }
+      : game))
+    if (editingPointId === point.id) {
+      setEditingPointId(null)
+      setShowPointForm(false)
+      setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 })
+    }
+    setNotice('GPS-точка удалена.')
+  }
+
   function startEditPoint(point) {
     setPointForm({
       title: point.title || '',
@@ -310,7 +336,7 @@ function App() {
                   <div className="form-row"><label>Баллы<input type="number" min="0" value={pointForm.score} onChange={e => setPointForm({ ...pointForm, score: e.target.value })} /></label><label>Радиус активации, м<input type="number" min="10" max="1000" value={pointForm.activation_radius} onChange={e => setPointForm({ ...pointForm, activation_radius: e.target.value })} /></label></div>
                   <button className="primary-button" disabled={saving}>{saving ? 'СОХРАНЯЕМ…' : editingPointId ? 'СОХРАНИТЬ ИЗМЕНЕНИЯ' : 'СОХРАНИТЬ ТОЧКУ'}</button><button type="button" className="row-action" onClick={() => { setShowPointForm(false); setEditingPointId(null); setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 }) }}>ОТМЕНА</button>
                 </form>}
-                <div className="point-list">{(selectedGame.points || []).length === 0 ? <div className="empty-state">На маршруте пока нет точек. Добавь первую GPS-метку.</div> : selectedGame.points.map((point, index) => <article className="point-row" key={point.id}><span className="point-index">{String(index + 1).padStart(2, '0')}</span><div><b>{point.title}</b><small>{point.latitude}, {point.longitude} · {point.score} баллов · радиус {point.activation_radius} м</small>{point.task_description && <p>{point.task_description}</p>}</div><button className="row-action" onClick={() => startEditPoint(point)}>ИЗМЕНИТЬ</button></article>)}</div>
+                <div className="point-list">{(selectedGame.points || []).length === 0 ? <div className="empty-state">На маршруте пока нет точек. Добавь первую GPS-метку.</div> : selectedGame.points.map((point, index) => <article className="point-row" key={point.id}><span className="point-index">{String(index + 1).padStart(2, '0')}</span><div><b>{point.title}</b><small>{point.latitude}, {point.longitude} · {point.score} баллов · радиус {point.activation_radius} м</small>{point.task_description && <p>{point.task_description}</p>}</div><button className="row-action" onClick={() => startEditPoint(point)}>ИЗМЕНИТЬ</button><button className="row-action" disabled={saving} onClick={() => deletePoint(point)}>УДАЛИТЬ</button></article>)}</div>
               </div>
             ) : (
               <>
