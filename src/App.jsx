@@ -1,306 +1,321 @@
-import { useState, useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { supabase } from './supabase'
 import './App.css'
-import {
-  loginOrganizer,
-  registerOrganizer,
-  logoutOrganizer,
-  getCurrentUser,
-  createOrganizerOrganization
-} from './auth'
 
 function App() {
-    const [user, setUser] = useState(null)
-    const [showCabinet, setShowCabinet] = useState(false)
-  const [authMode, setAuthMode] = useState(null)
+  const [user, setUser] = useState(null)
+  const [organization, setOrganization] = useState(null)
+  const [games, setGames] = useState([])
+  const [selectedGame, setSelectedGame] = useState(null)
+  const [authMode, setAuthMode] = useState('login')
+  const [authOpen, setAuthOpen] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [fullName, setFullName] = useState('')
   const [authError, setAuthError] = useState('')
-  const [authLoading, setAuthLoading] = useState(false)
-  const [games, setGames] = useState([])
-  const [showForm, setShowForm] = useState(false)
-  const [activeGame, setActiveGame] = useState(null)
-  const [title, setTitle] = useState('')
-  const [city, setCity] = useState('')
-  const [pointTitle, setPointTitle] = useState('')
-  const [latitude, setLatitude] = useState('')
-  const [longitude, setLongitude] = useState('')
-  const [task, setTask] = useState('')
+  const [notice, setNotice] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [showGameForm, setShowGameForm] = useState(false)
+  const [showPointForm, setShowPointForm] = useState(false)
+  const [gameForm, setGameForm] = useState({ title: '', city: '', description: '', max_teams: 50 })
+  const [pointForm, setPointForm] = useState({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 })
 
-useEffect(() => {
-  async function loadUser() {
-    try {
-      const currentUser = await getCurrentUser()
-
-      if (currentUser) {
-        setUser(currentUser)
-        await createOrganizerOrganization(currentUser)
+  useEffect(() => {
+    let alive = true
+    supabase.auth.getSession().then(({ data }) => {
+      if (alive && data.session?.user) {
+        setUser(data.session.user)
+        loadWorkspace(data.session.user)
       }
+    })
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!alive) return
+      const nextUser = session?.user ?? null
+      setUser(nextUser)
+      if (nextUser) loadWorkspace(nextUser)
+      else {
+        setOrganization(null)
+        setGames([])
+        setSelectedGame(null)
+      }
+    })
+    return () => {
+      alive = false
+      listener.subscription.unsubscribe()
+    }
+  }, [])
+
+  async function loadWorkspace(currentUser) {
+    try {
+      let { data: org, error } = await supabase
+        .from('organizations')
+        .select('id, name')
+        .eq('created_by', currentUser.id)
+        .limit(1)
+        .maybeSingle()
+      if (error) throw error
+
+      if (!org) {
+        const { data: created, error: createError } = await supabase
+          .from('organizations')
+          .insert({
+            name: currentUser.user_metadata?.full_name || currentUser.email?.split('@')[0] || 'Моя организация',
+            created_by: currentUser.id
+          })
+          .select('id, name')
+          .single()
+        if (createError) throw createError
+        org = created
+
+        const { error: memberError } = await supabase.from('organization_members').insert({
+          organization_id: org.id,
+          user_id: currentUser.id,
+          role: 'owner'
+        })
+        if (memberError) throw memberError
+      }
+      setOrganization(org)
+      await loadGames(org.id)
     } catch (error) {
-      alert(error.message + '\n' + (error.details || '') + '\n' + (error.hint || ''))
+      setNotice('Не удалось открыть кабинет: ' + (error.message || 'ошибка базы данных'))
     }
   }
 
-  loadUser()
-}, [])
-  function createGame(e) {
-    e.preventDefault()
-    if (!title.trim() || !city.trim()) return
-
-    const game = {
-      id: Date.now(),
-      title,
-      city,
-      points: []
-    }
-
-    setGames([...games, game])
-    setTitle('')
-    setCity('')
-    setShowForm(false)
+  async function loadGames(orgId) {
+    const { data, error } = await supabase
+      .from('games')
+      .select('id, title, city, description, duration_minutes, max_teams, status, created_at, checkpoints(id)')
+      .eq('organization_id', orgId)
+      .order('created_at', { ascending: false })
+    if (error) throw error
+    setGames(data || [])
   }
 
-  function addPoint(e) {
-    e.preventDefault()
-
-    if (!pointTitle.trim() || !latitude || !longitude) {
-      alert('Заполни название точки и координаты')
+  async function loadPoints(game) {
+    const { data, error } = await supabase
+      .from('checkpoints')
+      .select('*')
+      .eq('game_id', game.id)
+      .order('sort_order', { ascending: true })
+    if (error) {
+      setNotice('Не удалось загрузить точки: ' + error.message)
       return
     }
+    setSelectedGame({ ...game, points: data || [] })
+  }
 
-    const updated = games.map(game =>
-      game.id === activeGame.id
-        ? {
-            ...game,
-            points: [...game.points, {
-              id: Date.now(),
-              title: pointTitle,
-              latitude,
-              longitude,
-              task
-            }]
-          }
-        : game
-    )
+  async function submitAuth(event) {
+    event.preventDefault()
+    setLoading(true)
+    setAuthError('')
+    try {
+      if (authMode === 'register') {
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { data: { full_name: fullName } }
+        })
+        if (error) throw error
+        if (!data.session) {
+          setAuthError('Регистрация создана. Подтверди адрес по письму, затем войди.')
+        } else {
+          setAuthOpen(false)
+          setNotice('Аккаунт создан. Добро пожаловать в CarVibe!')
+        }
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({ email, password })
+        if (error) throw error
+        setAuthOpen(false)
+        setNotice('Вход выполнен.')
+      }
+    } catch (error) {
+      setAuthError(error.message || 'Не удалось выполнить действие')
+    } finally {
+      setLoading(false)
+    }
+  }
 
-    setGames(updated)
-    setActiveGame(updated.find(game => game.id === activeGame.id))
-    setPointTitle('')
-    setLatitude('')
-    setLongitude('')
-    setTask('')
+  async function signOut() {
+    const { error } = await supabase.auth.signOut()
+    if (error) setNotice(error.message)
+    else setNotice('Ты вышел из аккаунта.')
+  }
+
+  async function createGame(event) {
+    event.preventDefault()
+    if (!organization) {
+      setNotice('Кабинет организации ещё загружается. Обнови страницу через несколько секунд.')
+      return
+    }
+    setSaving(true)
+    const { data, error } = await supabase.from('games').insert({
+      organization_id: organization.id,
+      created_by: user.id,
+      title: gameForm.title.trim(),
+      city: gameForm.city.trim(),
+      description: gameForm.description.trim() || null,
+      max_teams: Number(gameForm.max_teams),
+      status: 'draft'
+    }).select('id, title, city, description, duration_minutes, max_teams, status, created_at').single()
+    setSaving(false)
+    if (error) {
+      setNotice('Не удалось сохранить автоквест: ' + error.message)
+      return
+    }
+    const newGame = { ...data, checkpoints: [] }
+    setGames(previous => [newGame, ...previous])
+    setGameForm({ title: '', city: '', description: '', max_teams: 50 })
+    setShowGameForm(false)
+    setSelectedGame({ ...newGame, points: [] })
+    setNotice('Автоквест сохранён в Supabase.')
+  }
+
+  async function createPoint(event) {
+    event.preventDefault()
+    if (!selectedGame) return
+    setSaving(true)
+    const { data, error } = await supabase.from('checkpoints').insert({
+      game_id: selectedGame.id,
+      title: pointForm.title.trim(),
+      latitude: Number(pointForm.latitude),
+      longitude: Number(pointForm.longitude),
+      task_description: pointForm.task_description.trim() || null,
+      score: Number(pointForm.score),
+      activation_radius: Number(pointForm.activation_radius),
+      sort_order: selectedGame.points.length
+    }).select('*').single()
+    setSaving(false)
+    if (error) {
+      setNotice('Не удалось сохранить контрольную точку: ' + error.message)
+      return
+    }
+    const updated = { ...selectedGame, points: [...selectedGame.points, data] }
+    setSelectedGame(updated)
+    setGames(previous => previous.map(game => game.id === updated.id
+      ? { ...game, checkpoints: [...(game.checkpoints || []), { id: data.id }] }
+      : game))
+    setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 })
+    setShowPointForm(false)
+    setNotice('Контрольная точка сохранена.')
+  }
+
+  async function changeStatus(game, status) {
+    const { error } = await supabase.from('games').update({ status }).eq('id', game.id)
+    if (error) {
+      setNotice('Не удалось изменить статус: ' + error.message)
+      return
+    }
+    setGames(previous => previous.map(item => item.id === game.id ? { ...item, status } : item))
+    if (selectedGame?.id === game.id) setSelectedGame({ ...selectedGame, status })
+    setNotice(status === 'published' ? 'Квест опубликован.' : 'Квест сохранён как черновик.')
   }
 
   return (
-    <>
-    {authMode && (
-  <div className="auth-overlay">
-    <div className="auth-box">
-      <h2>Кабинет организатора</h2>
-
-      {authMode === 'register' && (
-        <input
-          type="text"
-          placeholder="Имя организатора"
-          value={fullName}
-          onChange={(e) => setFullName(e.target.value)}
-        />
-      )}
-
-      <input
-        type="email"
-        placeholder="Электронная почта"
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-      />
-
-      <input
-        type="password"
-        placeholder="Пароль"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-      />
-
-      {authError && <p>{authError}</p>}
-
-      {authMode === 'login' ? (
-        <>
-          <button onClick={async () => {
-            try {
-              setAuthLoading(true)
-              setAuthError('')
-              await loginOrganizer(email, password)
-              setUser(await getCurrentUser())
-              setAuthMode(null)
-            } catch (error) {
-              setAuthError(error.message)
-            } finally {
-              setAuthLoading(false)
-            }
-          }}>
-            ВОЙТИ
-          </button>
-
-          <button onClick={() => {
-            setAuthError('')
-            setAuthMode('register')
-          }}>
-            РЕГИСТРАЦИЯ
-          </button>
-        </>
-      ) : (
-        <button onClick={async () => {
-          try {
-            setAuthLoading(true)
-            setAuthError('')
-            await registerOrganizer(email, password, fullName)
-            setAuthError('Проверь почту для подтверждения регистрации.')
-          } catch (error) {
-            setAuthError(error.message)
-          } finally {
-            setAuthLoading(false)
-          }
-        }}>
-          {authLoading ? 'ЗАГРУЗКА...' : 'ЗАРЕГИСТРИРОВАТЬСЯ'}
-        </button>
-      )}
-
-      <button onClick={() => setAuthMode(null)}>
-        ЗАКРЫТЬ
-      </button>
-    </div>
-  </div>
-)}
-    <div className="app">
-      <header className="header">
-        <div className="logo">CAR<span>VIBE</span></div>
-        <button
-  className="profile"
-  type="button"
-onClick={() => {
-  if (user) {
-    setShowCabinet(true)
-  } else {
-    setAuthMode('login')
-  }
-}}
->
-  {user ? 'МОЙ КАБИНЕТ' : 'ОРГАНИЗАТОР'}
-</button>
+    <div className="app-shell">
+      <header className="topbar">
+        <a className="brand" href="#" onClick={() => { setSelectedGame(null); setShowGameForm(false) }} aria-label="CarVibe главная">
+          <span className="brand-mark">CV</span><span>CAR<span className="brand-accent">VIBE</span></span>
+        </a>
+        <nav className="top-nav"><a href="#features">Возможности</a><a href="#how">Как это работает</a></nav>
+        {user ? <button className="outline-button" onClick={signOut}>Выйти</button> : <button className="outline-button" onClick={() => { setAuthMode('login'); setAuthOpen(true) }}>Кабинет организатора</button>}
       </header>
 
-      {showCabinet && (
-  <div style={{
-    position: 'fixed',
-    inset: 0,
-    zIndex: 1000,
-    background: '#080d14',
-    color: 'white',
-    padding: '30px',
-    overflowY: 'auto'
-  }}>
-    <div style={{maxWidth: '1000px', margin: '0 auto'}}>
-      <button onClick={() => setShowCabinet(false)}>
-        ← НА ГЛАВНУЮ
-      </button>
-
-      <h1>КАБИНЕТ ОРГАНИЗАТОРА</h1>
-
-      <p>Добро пожаловать, {user?.user_metadata?.full_name || user?.email}</p>
-
-      <h2>УПРАВЛЕНИЕ АВТОКВЕСТАМИ</h2>
-
-      <button onClick={() => {
-        setShowCabinet(false)
-        setShowForm(true)
-      }}>
-        + СОЗДАТЬ АВТОКВЕСТ
-      </button>
-
-      <h2>МОИ КВЕСТЫ</h2>
-      <p>Здесь будут отображаться твои автоквесты.</p>
-
-      <button onClick={async () => {
-        await logoutOrganizer()
-        setUser(null)
-        setShowCabinet(false)
-      }}>
-        ВЫЙТИ ИЗ АККАУНТА
-      </button>
-    </div>
-  </div>
-)}
-      <main className="main">
-        <div className="hero">
-          <p className="eyebrow">ПЛАТФОРМА АВТОКВЕСТОВ</p>
-          <h1>ТВОЯ ДОРОГА.<br /><span>ТВОИ ПРАВИЛА.</span></h1>
-          <p className="subtitle">
-            Создавай маршруты, управляй командами и проводи автоквесты.
-          </p>
-          <button className="primary" onClick={() => setShowForm(true)}>
-            ＋ СОЗДАТЬ АВТОКВЕСТ
-          </button>
-        </div>
-
-        {showForm && (
-          <section className="form-panel">
-            <h2>НОВЫЙ АВТОКВЕСТ</h2>
-            <form onSubmit={createGame}>
-              <label>Название</label>
-              <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Название квеста" />
-              <label>Город</label>
-              <input value={city} onChange={e => setCity(e.target.value)} placeholder="Город" />
-              <button className="primary">СОЗДАТЬ</button>
-              <button className="cancel" type="button" onClick={() => setShowForm(false)}>ОТМЕНА</button>
-            </form>
-          </section>
-        )}
-
-        {activeGame ? (
-          <section className="form-panel">
-            <button className="cancel" onClick={() => setActiveGame(null)}>← К МОИМ КВЕСТАМ</button>
-            <h2>{activeGame.title}</h2>
-            <p className="subtitle">📍 {activeGame.city}</p>
-            <h3>КОНТРОЛЬНЫЕ ТОЧКИ ({activeGame.points.length})</h3>
-
-            <form onSubmit={addPoint}>
-              <label>Название точки</label>
-              <input value={pointTitle} onChange={e => setPointTitle(e.target.value)} placeholder="Например, Старт" />
-              <label>Широта</label>
-              <input value={latitude} onChange={e => setLatitude(e.target.value)} placeholder="Например, 55.7500" />
-              <label>Долгота</label>
-              <input value={longitude} onChange={e => setLongitude(e.target.value)} placeholder="Например, 37.6200" />
-              <label>Задание</label>
-              <textarea value={task} onChange={e => setTask(e.target.value)} placeholder="Опиши задание для участников" />
-              <button className="primary">＋ ДОБАВИТЬ ТОЧКУ</button>
-            </form>
-
-            {activeGame.points.map((point, index) => (
-              <div className="game-card" key={point.id}>
-                <b>{index + 1}. {point.title}</b>
-                <small>GPS: {point.latitude}, {point.longitude}</small>
-                <small>{point.task}</small>
+      <main>
+        {!user ? (
+          <>
+            <section className="hero">
+              <div className="hero-copy">
+                <div className="eyebrow"><span className="pulse-dot"></span> ПЛАТФОРМА АВТОКВЕСТОВ НОВОГО ПОКОЛЕНИЯ</div>
+                <h1>ТВОЯ ДОРОГА.<br /><span>ТВОИ ПРАВИЛА.</span></h1>
+                <p>Создавай автомобильные приключения, отмечай контрольные точки на карте и управляй командами в реальном времени.</p>
+                <div className="hero-actions">
+                  <button className="primary-button" onClick={() => { setAuthMode('register'); setAuthOpen(true) }}>Создать первый квест <span>↗</span></button>
+                  <a className="text-link" href="#features">Узнать больше ↓</a>
+                </div>
+                <div className="hero-proof"><span>01 / ПЛАНИРУЙ</span><span>02 / ЗАПУСКАЙ</span><span>03 / ПОБЕЖДАЙ</span></div>
               </div>
-            ))}
-          </section>
+              <div className="hero-visual">
+                <div className="visual-glow"></div>
+                <div className="route-label label-top">LIVE ROUTE <b>● ACTIVE</b></div>
+                <div className="route-map">
+                  <div className="map-grid"></div>
+                  <svg viewBox="0 0 520 420" role="img" aria-label="Схема маршрута автоквеста">
+                    <path className="route-shadow" d="M75 330 C110 260 155 300 185 220 S270 150 315 205 S395 255 445 95" />
+                    <path className="route-line" d="M75 330 C110 260 155 300 185 220 S270 150 315 205 S395 255 445 95" />
+                    <path className="route-dash" d="M75 330 C110 260 155 300 185 220 S270 150 315 205 S395 255 445 95" />
+                  </svg>
+                  <span className="map-point point-one">01</span><span className="map-point point-two">02</span><span className="map-point point-three">03</span><span className="map-point point-four">04</span>
+                  <div className="map-car">▰</div>
+                  <div className="map-coordinates">55°45' N<br />37°37' E</div>
+                </div>
+                <div className="route-label label-bottom"><span className="live-wave"></span> МАРШРУТ ПОСТРОЕН <b>04 ТОЧКИ</b></div>
+              </div>
+              <div className="hero-bottom"><span>CARVIBE / DRIVE YOUR STORY</span><span>СОЗДАНО ДЛЯ ТЕХ, КТО В ДВИЖЕНИИ</span></div>
+            </section>
+            <section className="feature-section" id="features">
+              <div className="section-kicker">01 — ИНСТРУМЕНТЫ ОРГАНИЗАТОРА</div>
+              <h2>ВСЁ ДЛЯ ТВОЕГО<br /><span>АВТОПРИКЛЮЧЕНИЯ</span></h2>
+              <div className="feature-grid">
+                <article className="feature-card"><span className="feature-number">01</span><div className="feature-icon">⌖</div><h3>GPS-МЕТКИ</h3><p>Добавляй контрольные точки с координатами, радиусом активации и заданиями.</p></article>
+                <article className="feature-card"><span className="feature-number">02</span><div className="feature-icon">◉</div><h3>КОМАНДЫ</h3><p>Готовь игру до 50 команд и задавай параметры каждого автоквеста.</p></article>
+                <article className="feature-card"><span className="feature-number">03</span><div className="feature-icon">▤</div><h3>УПРАВЛЕНИЕ</h3><p>Создавай, редактируй и публикуй свои игровые маршруты из одного кабинета.</p></article>
+              </div>
+            </section>
+            <section className="how-section" id="how"><div><div className="section-kicker">02 — ТВОЙ СТАРТ</div><h2>ИДЕЯ СТАНОВИТСЯ<br /><span>МАРШРУТОМ</span></h2></div><button className="primary-button" onClick={() => { setAuthMode('register'); setAuthOpen(true) }}>Начать бесплатно ↗</button></section>
+          </>
         ) : (
-          <section className="menu">
-            <h2>МОИ КВЕСТЫ ({games.length})</h2>
-            {games.length === 0 && <p className="subtitle">Пока квестов нет.</p>}
-            <div className="menu-grid">
-              {games.map(game => (
-                <button className="game-card" key={game.id} onClick={() => setActiveGame(game)}>
-                  <b>{game.title}</b>
-                  <small>📍 {game.city}</small>
-                  <small>Контрольных точек: {game.points.length}</small>
-                </button>
-              ))}
+          <section className="dashboard">
+            <div className="dashboard-heading">
+              <div><div className="section-kicker">CARVIBE / WORKSPACE</div><h1>КАБИНЕТ<br /><span>ОРГАНИЗАТОРА</span></h1><p>Привет, {user.user_metadata?.full_name || user.email}. Готовим следующий маршрут?</p></div>
+              <div className="dashboard-mark">CV<span> / LIVE</span></div>
             </div>
+            {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice('')}>×</button></div>}
+            {!organization && <div className="notice">Подключаем рабочее пространство… Если загрузка затянулась, проверь политики доступа Supabase.</div>}
+            {selectedGame ? (
+              <div className="workspace-panel">
+                <button className="back-link" onClick={() => { setSelectedGame(null); setShowPointForm(false) }}>← К МОИМ КВЕСТАМ</button>
+                <div className="workspace-title"><div><div className="section-kicker">МАРШРУТ / {selectedGame.city || 'ГОРОД НЕ УКАЗАН'}</div><h2>{selectedGame.title}</h2></div><span className={'status-pill ' + selectedGame.status}>{selectedGame.status === 'published' ? 'ОПУБЛИКОВАН' : selectedGame.status === 'active' ? 'АКТИВЕН' : 'ЧЕРНОВИК'}</span></div>
+                <div className="game-toolbar"><span>КОНТРОЛЬНЫЕ ТОЧКИ <b>{selectedGame.points?.length || 0}</b></span><button className="primary-button compact" onClick={() => setShowPointForm(!showPointForm)}>＋ Добавить точку</button></div>
+                {showPointForm && <form className="editor-form" onSubmit={createPoint}>
+                  <label>Название точки<input required value={pointForm.title} onChange={e => setPointForm({ ...pointForm, title: e.target.value })} placeholder="Например, Старт" /></label>
+                  <div className="form-row"><label>Широта<input required type="number" step="any" value={pointForm.latitude} onChange={e => setPointForm({ ...pointForm, latitude: e.target.value })} placeholder="55.7500" /></label><label>Долгота<input required type="number" step="any" value={pointForm.longitude} onChange={e => setPointForm({ ...pointForm, longitude: e.target.value })} placeholder="37.6200" /></label></div>
+                  <label>Задание<textarea value={pointForm.task_description} onChange={e => setPointForm({ ...pointForm, task_description: e.target.value })} placeholder="Что должна сделать команда?" /></label>
+                  <div className="form-row"><label>Баллы<input type="number" min="0" value={pointForm.score} onChange={e => setPointForm({ ...pointForm, score: e.target.value })} /></label><label>Радиус активации, м<input type="number" min="10" max="1000" value={pointForm.activation_radius} onChange={e => setPointForm({ ...pointForm, activation_radius: e.target.value })} /></label></div>
+                  <button className="primary-button" disabled={saving}>{saving ? 'СОХРАНЯЕМ…' : 'СОХРАНИТЬ ТОЧКУ'}</button>
+                </form>}
+                <div className="point-list">{(selectedGame.points || []).length === 0 ? <div className="empty-state">На маршруте пока нет точек. Добавь первую GPS-метку.</div> : selectedGame.points.map((point, index) => <article className="point-row" key={point.id}><span className="point-index">{String(index + 1).padStart(2, '0')}</span><div><b>{point.title}</b><small>{point.latitude}, {point.longitude} · {point.score} баллов</small>{point.task_description && <p>{point.task_description}</p>}</div></article>)}</div>
+              </div>
+            ) : (
+              <>
+                <div className="dashboard-stats"><div><b>{games.length.toString().padStart(2, '0')}</b><span>МОИ КВЕСТЫ</span></div><div><b>{games.reduce((sum, game) => sum + (game.checkpoints?.length || 0), 0).toString().padStart(2, '0')}</b><span>GPS-МЕТОК</span></div><div><b>50</b><span>КОМАНД В ИГРЕ</span></div></div>
+                <div className="game-toolbar"><h2>МОИ АВТОКВЕСТЫ</h2><button className="primary-button compact" onClick={() => setShowGameForm(!showGameForm)}>＋ Создать автоквест</button></div>
+                {showGameForm && <form className="editor-form" onSubmit={createGame}>
+                  <div className="form-row"><label>Название квеста<input required value={gameForm.title} onChange={e => setGameForm({ ...gameForm, title: e.target.value })} placeholder="Ночной заезд" /></label><label>Город<input value={gameForm.city} onChange={e => setGameForm({ ...gameForm, city: e.target.value })} placeholder="Железнодорожный" /></label></div>
+                  <label>Описание<textarea value={gameForm.description} onChange={e => setGameForm({ ...gameForm, description: e.target.value })} placeholder="Кратко опиши приключение" /></label>
+                  <label>Максимум команд<input type="number" min="1" max="50" value={gameForm.max_teams} onChange={e => setGameForm({ ...gameForm, max_teams: e.target.value })} /></label>
+                  <button className="primary-button" disabled={saving}>{saving ? 'СОХРАНЯЕМ…' : 'СОЗДАТЬ КВЕСТ'}</button>
+                </form>}
+                <div className="game-list">{games.length === 0 ? <div className="empty-state"><span className="empty-icon">⌖</span><h3>ТВОЙ ПЕРВЫЙ МАРШРУТ ЖДЁТ</h3><p>Создай автоквест — добавь город, GPS-точки и задания для команд.</p><button className="text-link" onClick={() => setShowGameForm(true)}>＋ Создать первый квест</button></div> : games.map(game => <article className="game-row" key={game.id}><div className="game-symbol">⌖</div><div className="game-info"><b>{game.title}</b><span>{game.city || 'Город не указан'} · {game.checkpoints?.length || 0} точек · до {game.max_teams} команд</span></div><span className={'status-pill ' + game.status}>{game.status === 'published' ? 'ОПУБЛИКОВАН' : game.status === 'active' ? 'АКТИВЕН' : 'ЧЕРНОВИК'}</span><button className="row-action" onClick={() => loadPoints(game)}>ОТКРЫТЬ ↗</button>{game.status === 'draft' && <button className="row-action publish-action" onClick={() => changeStatus(game, 'published')}>ОПУБЛИКОВАТЬ</button>}</article>)}</div>
+              </>
+            )}
           </section>
         )}
       </main>
+      <footer className="footer"><a className="brand" href="#"><span className="brand-mark">CV</span><span>CAR<span className="brand-accent">VIBE</span></span></a><span>DRIVE YOUR STORY. © 2026 CARVIBE</span><span>СОЗДАНО ДЛЯ ДОРОГИ</span></footer>
+
+      {authOpen && <div className="modal-backdrop" onClick={() => setAuthOpen(false)}><div className="auth-modal" onClick={event => event.stopPropagation()}>
+        <button className="modal-close" onClick={() => setAuthOpen(false)}>×</button><div className="section-kicker">CARVIBE / ACCESS</div><h2>{authMode === 'login' ? 'С ВОЗВРАЩЕНИЕМ' : 'СОЗДАЙ АККАУНТ'}</h2><p>{authMode === 'login' ? 'Войди, чтобы управлять своими автоквестами.' : 'Зарегистрируйся и создай своё первое приключение.'}</p>
+        <form onSubmit={submitAuth}>
+          {authMode === 'register' && <label>Имя организатора<input required value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Как к тебе обращаться" /></label>}
+          <label>Электронная почта<input required type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@example.com" /></label>
+          <label>Пароль<input required type="password" minLength="6" value={password} onChange={e => setPassword(e.target.value)} placeholder="Не менее 6 символов" /></label>
+          {authError && <div className="auth-error">{authError}</div>}
+          <button className="primary-button full-width" disabled={loading}>{loading ? 'ПОДОЖДИ…' : authMode === 'login' ? 'ВОЙТИ В КАБИНЕТ' : 'СОЗДАТЬ АККАУНТ'}</button>
+        </form>
+        <button className="switch-auth" onClick={() => { setAuthMode(authMode === 'login' ? 'register' : 'login'); setAuthError('') }}>{authMode === 'login' ? 'Нет аккаунта? Зарегистрироваться' : 'Уже есть аккаунт? Войти'}</button>
+      </div></div>}
     </div>
-      </>
   )
 }
 
