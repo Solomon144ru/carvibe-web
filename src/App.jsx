@@ -146,7 +146,7 @@ function App() {
   async function loadGames(orgId) {
     const { data, error } = await supabase
       .from('games')
-      .select('id, title, city, description, duration_minutes, max_teams, status, created_at, checkpoints(id)')
+      .select('id, title, city, description, duration_minutes, max_teams, status, join_code, created_at, checkpoints(id)')
       .eq('organization_id', orgId)
       .order('created_at', { ascending: false })
     if (error) throw error
@@ -241,7 +241,7 @@ function App() {
       description: gameForm.description.trim() || null,
       max_teams: Number(gameForm.max_teams),
       status: 'draft'
-    }).select('id, title, city, description, duration_minutes, max_teams, status, created_at').single()
+    }).select('id, title, city, description, duration_minutes, max_teams, status, join_code, created_at').single()
     setSaving(false)
     if (error) {
       setNotice('Не удалось сохранить автоквест: ' + error.message)
@@ -361,14 +361,32 @@ function App() {
   }
 
   async function changeStatus(game, status) {
-    const { error } = await supabase.from('games').update({ status }).eq('id', game.id)
+    const joinCode = status === 'published'
+      ? (game.join_code || crypto.randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase())
+      : game.join_code
+    const { data, error } = await supabase
+      .from('games')
+      .update({ status, ...(status === 'published' ? { join_code: joinCode } : {}) })
+      .eq('id', game.id)
+      .select('join_code')
+      .single()
     if (error) {
       setNotice('Не удалось изменить статус: ' + error.message)
       return
     }
-    setGames(previous => previous.map(item => item.id === game.id ? { ...item, status } : item))
-    if (selectedGame?.id === game.id) setSelectedGame({ ...selectedGame, status })
-    setNotice(status === 'published' ? 'Квест опубликован.' : 'Квест сохранён как черновик.')
+    const updatedGame = { ...game, status, join_code: data.join_code || joinCode }
+    setGames(previous => previous.map(item => item.id === game.id ? updatedGame : item))
+    if (selectedGame?.id === game.id) setSelectedGame({ ...selectedGame, status, join_code: updatedGame.join_code })
+    setNotice(status === 'published' ? `Квест опубликован. Код для участников: ${updatedGame.join_code}` : 'Квест сохранён как черновик.')
+  }
+
+  async function copyJoinCode(code) {
+    try {
+      await navigator.clipboard.writeText(code)
+      setNotice('Код квеста скопирован: ' + code)
+    } catch {
+      setNotice('Код квеста: ' + code + ' (скопируй его вручную)')
+    }
   }
 
   return (
@@ -444,6 +462,7 @@ function App() {
               <div className="workspace-panel">
                 <button className="back-link" onClick={() => { setSelectedGame(null); setShowPointForm(false) }}>← К МОИМ КВЕСТАМ</button>
                 <div className="workspace-title"><div><div className="section-kicker">МАРШРУТ / {selectedGame.city || 'ГОРОД НЕ УКАЗАН'}</div><h2>{selectedGame.title}</h2></div><span className={'status-pill ' + selectedGame.status}>{selectedGame.status === 'published' ? 'ОПУБЛИКОВАН' : selectedGame.status === 'active' ? 'АКТИВЕН' : 'ЧЕРНОВИК'}</span></div>
+                {selectedGame.status === 'published' && selectedGame.join_code && <div className="join-code-panel"><div><div className="section-kicker">КОД ДЛЯ УЧАСТНИКОВ</div><strong>{selectedGame.join_code}</strong><small>Передай этот код командам для входа в квест.</small></div><button className="primary-button compact" onClick={() => copyJoinCode(selectedGame.join_code)}>СКОПИРОВАТЬ КОД</button></div>}
                 <div className="game-toolbar"><span>КОНТРОЛЬНЫЕ ТОЧКИ <b>{selectedGame.points?.length || 0}</b></span><button className="primary-button compact" onClick={() => { setEditingPointId(null); setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 }); setShowPointForm(!showPointForm) }}>＋ Добавить точку</button></div>
                 {showPointForm && <form className="editor-form" onSubmit={createPoint}>
                   <label>Название точки<input required value={pointForm.title} onChange={e => setPointForm({ ...pointForm, title: e.target.value })} placeholder="Например, Старт" /></label>
@@ -469,7 +488,7 @@ function App() {
                   <label>Максимум команд<input type="number" min="1" max="50" value={gameForm.max_teams} onChange={e => setGameForm({ ...gameForm, max_teams: e.target.value })} /></label>
                   <button className="primary-button" disabled={saving}>{saving ? 'СОХРАНЯЕМ…' : 'СОЗДАТЬ КВЕСТ'}</button>
                 </form>}
-                <div className="game-list">{games.length === 0 ? <div className="empty-state"><span className="empty-icon">⌖</span><h3>ТВОЙ ПЕРВЫЙ МАРШРУТ ЖДЁТ</h3><p>Создай автоквест — добавь город, GPS-точки и задания для команд.</p><button className="text-link" onClick={() => setShowGameForm(true)}>＋ Создать первый квест</button></div> : games.map(game => <article className="game-row" key={game.id}><div className="game-symbol">⌖</div><div className="game-info"><b>{game.title}</b><span>{game.city || 'Город не указан'} · {game.checkpoints?.length || 0} точек · до {game.max_teams} команд</span></div><span className={'status-pill ' + game.status}>{game.status === 'published' ? 'ОПУБЛИКОВАН' : game.status === 'active' ? 'АКТИВЕН' : 'ЧЕРНОВИК'}</span><button className="row-action" onClick={() => loadPoints(game)}>ОТКРЫТЬ ↗</button>{game.status === 'draft' && <button className="row-action publish-action" onClick={() => changeStatus(game, 'published')}>ОПУБЛИКОВАТЬ</button>}</article>)}</div>
+                <div className="game-list">{games.length === 0 ? <div className="empty-state"><span className="empty-icon">⌖</span><h3>ТВОЙ ПЕРВЫЙ МАРШРУТ ЖДЁТ</h3><p>Создай автоквест — добавь город, GPS-точки и задания для команд.</p><button className="text-link" onClick={() => setShowGameForm(true)}>＋ Создать первый квест</button></div> : games.map(game => <article className="game-row" key={game.id}><div className="game-symbol">⌖</div><div className="game-info"><b>{game.title}</b><span>{game.city || 'Город не указан'} · {game.checkpoints?.length || 0} точек · до {game.max_teams} команд</span></div><span className={'status-pill ' + game.status}>{game.status === 'published' ? 'ОПУБЛИКОВАН' : game.status === 'active' ? 'АКТИВЕН' : 'ЧЕРНОВИК'}</span>{game.status === 'published' && game.join_code && <button className="row-action" onClick={() => copyJoinCode(game.join_code)}>КОД: {game.join_code} ⧉</button>}<button className="row-action" onClick={() => loadPoints(game)}>ОТКРЫТЬ ↗</button>{game.status === 'draft' && <button className="row-action publish-action" onClick={() => changeStatus(game, 'published')}>ОПУБЛИКОВАТЬ</button>}</article>)}</div>
               </>
             )}
           </section>
