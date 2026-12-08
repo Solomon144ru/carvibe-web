@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
 import { supabase } from './supabase'
 import './App.css'
 
 function App() {
+  const mapElementRef = useRef(null)
+  const mapInstanceRef = useRef(null)
   const [user, setUser] = useState(null)
   const [organization, setOrganization] = useState(null)
   const [games, setGames] = useState([])
@@ -46,6 +50,46 @@ function App() {
       listener.subscription.unsubscribe()
     }
   }, [])
+
+  useEffect(() => {
+    if (!selectedGame || !mapElementRef.current) return
+    const map = L.map(mapElementRef.current, { scrollWheelZoom: false })
+    mapInstanceRef.current = map
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19
+    }).addTo(map)
+    const validPoints = (selectedGame.points || []).filter(point =>
+      Number.isFinite(Number(point.latitude)) &&
+      Number.isFinite(Number(point.longitude)) &&
+      Math.abs(Number(point.latitude)) <= 90 &&
+      Math.abs(Number(point.longitude)) <= 180
+    )
+    const coordinates = validPoints.map(point => [Number(point.latitude), Number(point.longitude)])
+    coordinates.forEach((coordinate, index) => {
+      L.circleMarker(coordinate, {
+        radius: 10,
+        color: '#06202a',
+        weight: 2,
+        fillColor: '#00cde9',
+        fillOpacity: 1
+      }).addTo(map).bindTooltip(String(index + 1), { permanent: true, direction: 'center', className: 'carvibe-map-label' })
+    })
+    if (coordinates.length > 1) {
+      L.polyline(coordinates, { color: '#00cde9', weight: 4, opacity: 0.9 }).addTo(map)
+      map.fitBounds(coordinates, { padding: [35, 35] })
+    } else if (coordinates.length === 1) {
+      map.setView(coordinates[0], 15)
+    } else {
+      map.setView([55.7500, 37.6200], 11)
+    }
+    const timer = window.setTimeout(() => map.invalidateSize(), 100)
+    return () => {
+      window.clearTimeout(timer)
+      map.remove()
+      if (mapInstanceRef.current === map) mapInstanceRef.current = null
+    }
+  }, [selectedGame?.id, selectedGame?.points])
 
   async function loadWorkspace(currentUser) {
     try {
@@ -361,6 +405,11 @@ function App() {
                   <div className="form-row"><label>Баллы<input type="number" min="0" value={pointForm.score} onChange={e => setPointForm({ ...pointForm, score: e.target.value })} /></label><label>Радиус активации, м<input type="number" min="10" max="1000" value={pointForm.activation_radius} onChange={e => setPointForm({ ...pointForm, activation_radius: e.target.value })} /></label></div>
                   <button className="primary-button" disabled={saving}>{saving ? 'СОХРАНЯЕМ…' : editingPointId ? 'СОХРАНИТЬ ИЗМЕНЕНИЯ' : 'СОХРАНИТЬ ТОЧКУ'}</button><button type="button" className="row-action" onClick={() => { setShowPointForm(false); setEditingPointId(null); setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 }) }}>ОТМЕНА</button>
                 </form>}
+                <section className="map-panel">
+                  <div className="map-panel-heading"><div><div className="section-kicker">CARVIBE / GPS MAP</div><h3>КАРТА МАРШРУТА</h3></div><span>{selectedGame.points?.length || 0} ТОЧЕК</span></div>
+                  <div ref={mapElementRef} className="organizer-map" />
+                  <p className="map-hint">Метки пронумерованы в порядке прохождения. Линия соединяет точки маршрута.</p>
+                </section>
                 <div className="point-list">{(selectedGame.points || []).length === 0 ? <div className="empty-state">На маршруте пока нет точек. Добавь первую GPS-метку.</div> : selectedGame.points.map((point, index) => <article className="point-row" key={point.id}><span className="point-index">{String(index + 1).padStart(2, '0')}</span><div><b>{point.title}</b><small>{point.latitude}, {point.longitude} · {point.score} баллов · радиус {point.activation_radius} м</small>{point.task_description && <p>{point.task_description}</p>}</div><button className="row-action" disabled={saving || index === 0} onClick={() => movePoint(index, -1)}>↑ ВЫШЕ</button><button className="row-action" disabled={saving || index === selectedGame.points.length - 1} onClick={() => movePoint(index, 1)}>↓ НИЖЕ</button><button className="row-action" onClick={() => startEditPoint(point)}>ИЗМЕНИТЬ</button><button className="row-action" disabled={saving} onClick={() => deletePoint(point)}>УДАЛИТЬ</button></article>)}</div>
               </div>
             ) : (
