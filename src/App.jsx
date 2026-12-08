@@ -162,13 +162,28 @@ function App() {
 
   async function loadWorkspace(currentUser) {
     try {
-      let { data: org, error } = await supabase
-        .from('organizations')
-        .select('id, name, created_by')
-        .eq('created_by', currentUser.id)
+      // If this account is a judge in another organization, open that workspace first.
+      const { data: judgeMembership, error: judgeMembershipError } = await supabase
+        .from('organization_members')
+        .select('organization_id, organizations(id, name, created_by)')
+        .eq('user_id', currentUser.id)
+        .eq('role', 'judge')
         .limit(1)
         .maybeSingle()
-      if (error) throw error
+      if (judgeMembershipError) throw judgeMembershipError
+
+      let org = judgeMembership?.organizations || null
+
+      if (!org) {
+        const { data: ownedOrg, error: ownedOrgError } = await supabase
+          .from('organizations')
+          .select('id, name, created_by')
+          .eq('created_by', currentUser.id)
+          .limit(1)
+          .maybeSingle()
+        if (ownedOrgError) throw ownedOrgError
+        org = ownedOrg
+      }
 
       if (!org) {
         const { data: membership, error: membershipError } = await supabase
@@ -188,7 +203,7 @@ function App() {
             name: currentUser.user_metadata?.full_name || currentUser.email?.split('@')[0] || 'Моя организация',
             created_by: currentUser.id
           })
-          .select('id, name')
+          .select('id, name, created_by')
           .single()
         if (createError) throw createError
         org = created
@@ -202,7 +217,11 @@ function App() {
       }
       setOrganization(org)
       await loadGames(org.id)
-      await loadOrganizationMembers(org.id)
+      if (org.created_by === currentUser.id) {
+        await loadOrganizationMembers(org.id)
+      } else {
+        setOrganizationMembers([])
+      }
     } catch (error) {
       setNotice('Не удалось открыть кабинет: ' + (error.message || 'ошибка базы данных'))
     }
