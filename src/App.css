@@ -20,3 +20,29 @@
 .join-code-panel strong{display:block;margin:8px 0 5px;color:#00d9f4;font:700 25px Orbitron,sans-serif;letter-spacing:3px}
 .join-code-panel small{display:block;color:#9bb2bd;font-size:11px;line-height:1.6}
 @media(max-width:600px){.join-code-panel{align-items:flex-start;flex-direction:column}.join-code-panel .primary-button{width:100%}}
+
+
+.team-access-form{max-width:430px;margin-top:14px;padding:20px;background:#0d1922;border:1px solid #245061;border-radius:6px;display:grid;gap:12px}
+.team-access-form label{display:grid;gap:7px;color:#a8bac4;font-size:11px}
+.team-access-form input{width:100%;padding:12px;background:#081018;border:1px solid #2b414e;border-radius:4px;color:#effaff;outline:none}
+.team-access-form input:focus{border-color:#00cde9}
+.team-open-button{width:100%;margin-top:15px}
+.team-dashboard .dashboard-heading{align-items:center;gap:20px}
+.team-dashboard .dashboard-heading .outline-button{max-width:230px;white-space:normal;line-height:1.5}
+.team-welcome-panel{margin:24px 0;padding:24px;background:linear-gradient(130deg,#102b36,#0c1922);border:1px solid #225061;border-radius:6px;position:relative}
+.team-welcome-panel h2{margin:10px 0;font:700 24px Orbitron,sans-serif;color:#f0fbff}
+.team-welcome-panel p{max-width:650px;color:#9eb2bd;font-size:12px;line-height:1.8}
+.team-progress{display:flex;align-items:center;gap:12px;margin-top:18px}
+.team-progress b{font:700 27px Orbitron;color:#00d9f4}
+.team-progress span{font:10px Orbitron;letter-spacing:1px;color:#8da5b2}
+.team-task-heading{margin:35px 0 16px}
+.team-task-heading h2{margin:9px 0;font:600 17px Orbitron,sans-serif}
+.team-task-list{display:grid;gap:12px}
+.team-task-card{display:flex;gap:18px;padding:20px;background:#101d27;border:1px solid #203b48;border-radius:6px}
+.team-task-number{flex:0 0 44px;height:44px;display:grid;place-items:center;background:#0b303d;border:1px solid #126176;border-radius:4px;color:#00d9f4;font:700 16px Orbitron}
+.team-task-content{min-width:0;flex:1}
+.team-task-content h3{margin:8px 0;font:600 15px Orbitron,sans-serif;color:#f0f8fb}
+.team-task-content p{margin:0;color:#a0b2bd;font-size:12px;line-height:1.8;white-space:pre-wrap}
+.team-task-meta{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;color:#00d9f4;font:10px Orbitron;letter-spacing:.7px}
+@media(max-width:800px){.team-access-form{max-width:none}.team-dashboard .dashboard-heading{align-items:flex-start;flex-direction:column}.team-dashboard .dashboard-heading .outline-button{max-width:none;width:100%}}
+@media(max-width:480px){.team-welcome-panel{padding:18px}.team-task-card{gap:12px;padding:14px}.team-task-number{flex-basis:36px;height:36px;font-size:13px}.team-task-content h3{font-size:13px}}
