@@ -31,6 +31,9 @@ function App() {
   const [reviewSubmissions, setReviewSubmissions] = useState([])
   const [reviewLoading, setReviewLoading] = useState(false)
   const [reviewError, setReviewError] = useState('')
+  const [judgeEmail, setJudgeEmail] = useState('')
+  const [judgeBusy, setJudgeBusy] = useState(false)
+  const [organizationMembers, setOrganizationMembers] = useState([])
   const [fullName, setFullName] = useState('')
   const [authError, setAuthError] = useState('')
   const [notice, setNotice] = useState('')
@@ -168,6 +171,17 @@ function App() {
       if (error) throw error
 
       if (!org) {
+        const { data: membership, error: membershipError } = await supabase
+          .from('organization_members')
+          .select('organization_id, organizations(id, name)')
+          .eq('user_id', currentUser.id)
+          .limit(1)
+          .maybeSingle()
+        if (membershipError) throw membershipError
+        org = membership?.organizations || null
+      }
+
+      if (!org) {
         const { data: created, error: createError } = await supabase
           .from('organizations')
           .insert({
@@ -188,8 +202,39 @@ function App() {
       }
       setOrganization(org)
       await loadGames(org.id)
+      await loadOrganizationMembers(org.id)
     } catch (error) {
       setNotice('Не удалось открыть кабинет: ' + (error.message || 'ошибка базы данных'))
+    }
+  }
+
+  async function loadOrganizationMembers(orgId) {
+    const { data, error } = await supabase
+      .from('organization_members')
+      .select('user_id, role')
+      .eq('organization_id', orgId)
+      .order('role')
+    if (error) throw error
+    setOrganizationMembers(data || [])
+  }
+
+  async function addJudge(event) {
+    event.preventDefault()
+    if (!judgeEmail.trim()) return
+    setJudgeBusy(true)
+    setNotice('')
+    try {
+      const { data, error } = await supabase.rpc('add_carvibe_judge', {
+        p_email: judgeEmail.trim()
+      })
+      if (error) throw error
+      setJudgeEmail('')
+      await loadOrganizationMembers(organization.id)
+      setNotice(typeof data === 'string' ? data : 'Судья добавлен в организацию.')
+    } catch (error) {
+      setNotice('Не удалось добавить судью: ' + (error.message || 'ошибка'))
+    } finally {
+      setJudgeBusy(false)
     }
   }
 
@@ -666,6 +711,31 @@ function App() {
             </div>
             {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice('')}>×</button></div>}
             {!organization && <div className="notice">Подключаем рабочее пространство… Если загрузка затянулась, проверь политики доступа Supabase.</div>}
+            {organization && organization.created_by === user.id && (
+              <section className="map-panel" style={{ marginBottom: '24px' }}>
+                <div className="map-panel-heading">
+                  <div><div className="section-kicker">CARVIBE / TEAM ACCESS</div><h3>УПРАВЛЕНИЕ СУДЬЯМИ</h3></div>
+                  <span>{organizationMembers.filter(member => member.role === 'judge').length} СУДЕЙ</span>
+                </div>
+                <form className="editor-form" onSubmit={addJudge}>
+                  <label>Электронная почта зарегистрированного пользователя
+                    <input type="email" required value={judgeEmail} onChange={event => setJudgeEmail(event.target.value)} placeholder="judge@example.com" />
+                  </label>
+                  <button className="primary-button" disabled={judgeBusy}>{judgeBusy ? 'ДОБАВЛЯЕМ…' : '＋ ДОБАВИТЬ СУДЬЮ'}</button>
+                  <small>Судья должен заранее создать аккаунт CarVibe с этим адресом электронной почты.</small>
+                </form>
+                <div className="point-list">
+                  {organizationMembers.filter(member => member.role === 'judge').length === 0
+                    ? <div className="empty-state">Судьи пока не добавлены.</div>
+                    : organizationMembers.filter(member => member.role === 'judge').map(member => (
+                      <article className="point-row" key={member.user_id}>
+                        <div className="game-info"><b>Судья</b><span>{member.user_id}</span></div>
+                        <span className="status-pill active">ДОСТУП АКТИВЕН</span>
+                      </article>
+                    ))}
+                </div>
+              </section>
+            )}
             {selectedGame ? (
               <div className="workspace-panel">
                 <button className="back-link" onClick={() => { setSelectedGame(null); setShowPointForm(false) }}>← К МОИМ КВЕСТАМ</button>
