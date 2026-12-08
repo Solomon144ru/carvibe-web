@@ -18,6 +18,7 @@ function App() {
   const [saving, setSaving] = useState(false)
   const [showGameForm, setShowGameForm] = useState(false)
   const [showPointForm, setShowPointForm] = useState(false)
+  const [editingPointId, setEditingPointId] = useState(null)
   const [gameForm, setGameForm] = useState({ title: '', city: '', description: '', max_teams: 50 })
   const [pointForm, setPointForm] = useState({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 })
 
@@ -175,7 +176,7 @@ function App() {
     event.preventDefault()
     if (!selectedGame) return
     setSaving(true)
-    const { data, error } = await supabase.from('checkpoints').insert({
+    const pointData = {
       game_id: selectedGame.id,
       title: pointForm.title.trim(),
       latitude: Number(pointForm.latitude),
@@ -183,21 +184,46 @@ function App() {
       task_description: pointForm.task_description.trim() || null,
       score: Number(pointForm.score),
       activation_radius: Number(pointForm.activation_radius),
-      sort_order: selectedGame.points.length
-    }).select('*').single()
+      sort_order: editingPointId
+        ? selectedGame.points.find(point => point.id === editingPointId)?.sort_order ?? 0
+        : selectedGame.points.length
+    }
+    const query = editingPointId
+      ? supabase.from('checkpoints').update(pointData).eq('id', editingPointId).select('*').single()
+      : supabase.from('checkpoints').insert(pointData).select('*').single()
+    const { data, error } = await query
     setSaving(false)
     if (error) {
       setNotice('Не удалось сохранить контрольную точку: ' + error.message)
       return
     }
-    const updated = { ...selectedGame, points: [...selectedGame.points, data] }
+    const points = editingPointId
+      ? selectedGame.points.map(point => point.id === editingPointId ? data : point)
+      : [...selectedGame.points, data]
+    const updated = { ...selectedGame, points }
     setSelectedGame(updated)
-    setGames(previous => previous.map(game => game.id === updated.id
-      ? { ...game, checkpoints: [...(game.checkpoints || []), { id: data.id }] }
-      : game))
+    if (!editingPointId) {
+      setGames(previous => previous.map(game => game.id === updated.id
+        ? { ...game, checkpoints: [...(game.checkpoints || []), { id: data.id }] }
+        : game))
+    }
     setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 })
+    setEditingPointId(null)
     setShowPointForm(false)
-    setNotice('Контрольная точка сохранена.')
+    setNotice(editingPointId ? 'Изменения точки сохранены.' : 'Контрольная точка сохранена.')
+  }
+
+  function startEditPoint(point) {
+    setPointForm({
+      title: point.title || '',
+      latitude: String(point.latitude ?? ''),
+      longitude: String(point.longitude ?? ''),
+      task_description: point.task_description || '',
+      score: point.score ?? 10,
+      activation_radius: point.activation_radius ?? 50
+    })
+    setEditingPointId(point.id)
+    setShowPointForm(true)
   }
 
   async function changeStatus(game, status) {
@@ -276,15 +302,15 @@ function App() {
               <div className="workspace-panel">
                 <button className="back-link" onClick={() => { setSelectedGame(null); setShowPointForm(false) }}>← К МОИМ КВЕСТАМ</button>
                 <div className="workspace-title"><div><div className="section-kicker">МАРШРУТ / {selectedGame.city || 'ГОРОД НЕ УКАЗАН'}</div><h2>{selectedGame.title}</h2></div><span className={'status-pill ' + selectedGame.status}>{selectedGame.status === 'published' ? 'ОПУБЛИКОВАН' : selectedGame.status === 'active' ? 'АКТИВЕН' : 'ЧЕРНОВИК'}</span></div>
-                <div className="game-toolbar"><span>КОНТРОЛЬНЫЕ ТОЧКИ <b>{selectedGame.points?.length || 0}</b></span><button className="primary-button compact" onClick={() => setShowPointForm(!showPointForm)}>＋ Добавить точку</button></div>
+                <div className="game-toolbar"><span>КОНТРОЛЬНЫЕ ТОЧКИ <b>{selectedGame.points?.length || 0}</b></span><button className="primary-button compact" onClick={() => { setEditingPointId(null); setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 }); setShowPointForm(!showPointForm) }}>＋ Добавить точку</button></div>
                 {showPointForm && <form className="editor-form" onSubmit={createPoint}>
                   <label>Название точки<input required value={pointForm.title} onChange={e => setPointForm({ ...pointForm, title: e.target.value })} placeholder="Например, Старт" /></label>
                   <div className="form-row"><label>Широта<input required type="number" step="any" value={pointForm.latitude} onChange={e => setPointForm({ ...pointForm, latitude: e.target.value })} placeholder="55.7500" /></label><label>Долгота<input required type="number" step="any" value={pointForm.longitude} onChange={e => setPointForm({ ...pointForm, longitude: e.target.value })} placeholder="37.6200" /></label></div>
                   <label>Задание<textarea value={pointForm.task_description} onChange={e => setPointForm({ ...pointForm, task_description: e.target.value })} placeholder="Что должна сделать команда?" /></label>
                   <div className="form-row"><label>Баллы<input type="number" min="0" value={pointForm.score} onChange={e => setPointForm({ ...pointForm, score: e.target.value })} /></label><label>Радиус активации, м<input type="number" min="10" max="1000" value={pointForm.activation_radius} onChange={e => setPointForm({ ...pointForm, activation_radius: e.target.value })} /></label></div>
-                  <button className="primary-button" disabled={saving}>{saving ? 'СОХРАНЯЕМ…' : 'СОХРАНИТЬ ТОЧКУ'}</button>
+                  <button className="primary-button" disabled={saving}>{saving ? 'СОХРАНЯЕМ…' : editingPointId ? 'СОХРАНИТЬ ИЗМЕНЕНИЯ' : 'СОХРАНИТЬ ТОЧКУ'}</button><button type="button" className="row-action" onClick={() => { setShowPointForm(false); setEditingPointId(null); setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 }) }}>ОТМЕНА</button>
                 </form>}
-                <div className="point-list">{(selectedGame.points || []).length === 0 ? <div className="empty-state">На маршруте пока нет точек. Добавь первую GPS-метку.</div> : selectedGame.points.map((point, index) => <article className="point-row" key={point.id}><span className="point-index">{String(index + 1).padStart(2, '0')}</span><div><b>{point.title}</b><small>{point.latitude}, {point.longitude} · {point.score} баллов</small>{point.task_description && <p>{point.task_description}</p>}</div></article>)}</div>
+                <div className="point-list">{(selectedGame.points || []).length === 0 ? <div className="empty-state">На маршруте пока нет точек. Добавь первую GPS-метку.</div> : selectedGame.points.map((point, index) => <article className="point-row" key={point.id}><span className="point-index">{String(index + 1).padStart(2, '0')}</span><div><b>{point.title}</b><small>{point.latitude}, {point.longitude} · {point.score} баллов · радиус {point.activation_radius} м</small>{point.task_description && <p>{point.task_description}</p>}</div><button className="row-action" onClick={() => startEditPoint(point)}>ИЗМЕНИТЬ</button></article>)}</div>
               </div>
             ) : (
               <>
