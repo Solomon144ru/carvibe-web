@@ -67,13 +67,24 @@ function App() {
     )
     const coordinates = validPoints.map(point => [Number(point.latitude), Number(point.longitude)])
     coordinates.forEach((coordinate, index) => {
-      L.circleMarker(coordinate, {
+      const point = validPoints[index]
+      const popupContent = document.createElement('div')
+      const title = document.createElement('strong')
+      title.textContent = `${index + 1}. ${point.title || 'Контрольная точка'}`
+      popupContent.appendChild(title)
+      const task = document.createElement('p')
+      task.textContent = point.task_description || 'Для этой точки задание пока не добавлено.'
+      task.style.margin = '6px 0 0'
+      popupContent.appendChild(task)
+      const marker = L.circleMarker(coordinate, {
         radius: 10,
         color: '#06202a',
         weight: 2,
         fillColor: '#00cde9',
         fillOpacity: 1
-      }).addTo(map).bindTooltip(String(index + 1), { permanent: true, direction: 'center', className: 'carvibe-map-label' })
+      }).addTo(map)
+      marker.bindTooltip(String(index + 1), { permanent: true, direction: 'center', className: 'carvibe-map-label' })
+      marker.bindPopup(popupContent)
     })
     if (coordinates.length > 1) {
       L.polyline(coordinates, { color: '#00cde9', weight: 4, opacity: 0.9 }).addTo(map)
