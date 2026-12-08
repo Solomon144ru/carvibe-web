@@ -15,6 +15,11 @@ function App() {
   const [authOpen, setAuthOpen] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [teamJoinCode, setTeamJoinCode] = useState('')
+  const [teamName, setTeamName] = useState('')
+  const [joinedTeam, setJoinedTeam] = useState(null)
+  const [joiningTeam, setJoiningTeam] = useState(false)
+  const [joinError, setJoinError] = useState('')
   const [fullName, setFullName] = useState('')
   const [authError, setAuthError] = useState('')
   const [notice, setNotice] = useState('')
@@ -192,6 +197,29 @@ function App() {
     }
   }
 
+  async function joinGame(event) {
+    event.preventDefault()
+    setJoiningTeam(true)
+    setJoinError('')
+    setJoinedTeam(null)
+    try {
+      const { data, error } = await supabase.rpc('join_carvibe_game', {
+        p_code: teamJoinCode.trim().toUpperCase(),
+        p_team_name: teamName.trim()
+      })
+      if (error) throw error
+      const result = Array.isArray(data) ? data[0] : data
+      if (!result) throw new Error('Не удалось получить данные команды')
+      setJoinedTeam(result)
+      setTeamJoinCode('')
+      setTeamName('')
+    } catch (error) {
+      setJoinError(error.message || 'Не удалось присоединиться к квесту')
+    } finally {
+      setJoiningTeam(false)
+    }
+  }
+
   async function signOut() {
     const { error } = await supabase.auth.signOut()
     if (error) setNotice(error.message)
@@ -365,6 +393,14 @@ function App() {
                   <button className="primary-button" onClick={() => { setAuthMode('register'); setAuthOpen(true) }}>Создать первый квест <span>↗</span></button>
                   <a className="text-link" href="#features">Узнать больше ↓</a>
                 </div>
+                <form className="join-game-form" onSubmit={joinGame}>
+                  <div className="section-kicker">УЧАСТНИКАМ / ВХОД ПО КОДУ</div>
+                  <label>Код автоквеста<input required maxLength="8" value={teamJoinCode} onChange={event => setTeamJoinCode(event.target.value.toUpperCase())} placeholder="Например, A1B2C3D4" /></label>
+                  <label>Название команды<input required minLength="2" value={teamName} onChange={event => setTeamName(event.target.value)} placeholder="Название вашей команды" /></label>
+                  {joinError && <div className="join-error">{joinError}</div>}
+                  <button className="primary-button" disabled={joiningTeam}>{joiningTeam ? 'ПОДКЛЮЧАЕМ…' : 'ПРИСОЕДИНИТЬСЯ К КВЕСТУ'}</button>
+                </form>
+                {joinedTeam && <div className="joined-team-panel"><div className="section-kicker">КОМАНДА ЗАРЕГИСТРИРОВАНА</div><h3>{joinedTeam.game_title}</h3><p>{joinedTeam.city || 'Город не указан'} · Команда: {joinedTeam.team_name}</p><small>Сохрани код доступа команды: <b>{joinedTeam.access_token}</b></small></div>}
                 <div className="hero-proof"><span>01 / ПЛАНИРУЙ</span><span>02 / ЗАПУСКАЙ</span><span>03 / ПОБЕЖДАЙ</span></div>
               </div>
               <div className="hero-visual">
