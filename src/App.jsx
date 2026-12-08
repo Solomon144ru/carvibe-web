@@ -164,7 +164,7 @@ function App() {
     try {
       let { data: org, error } = await supabase
         .from('organizations')
-        .select('id, name')
+        .select('id, name, created_by')
         .eq('created_by', currentUser.id)
         .limit(1)
         .maybeSingle()
@@ -173,7 +173,7 @@ function App() {
       if (!org) {
         const { data: membership, error: membershipError } = await supabase
           .from('organization_members')
-          .select('organization_id, organizations(id, name)')
+          .select('organization_id, organizations(id, name, created_by)')
           .eq('user_id', currentUser.id)
           .limit(1)
           .maybeSingle()
