@@ -46,3 +46,13 @@
 .team-task-meta{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;color:#00d9f4;font:10px Orbitron;letter-spacing:.7px}
 @media(max-width:800px){.team-access-form{max-width:none}.team-dashboard .dashboard-heading{align-items:flex-start;flex-direction:column}.team-dashboard .dashboard-heading .outline-button{max-width:none;width:100%}}
 @media(max-width:480px){.team-welcome-panel{padding:18px}.team-task-card{gap:12px;padding:14px}.team-task-number{flex-basis:36px;height:36px;font-size:13px}.team-task-content h3{font-size:13px}}
+
+
+/* Team checkpoint photo submission */
+.team-submit-form{margin-top:18px;padding:16px;background:#0b1720;border:1px solid #203b48;border-radius:5px}
+.team-submit-form label{display:grid;gap:8px;margin-bottom:12px;color:#8da5b2;font:10px Orbitron,sans-serif;letter-spacing:.7px}
+.team-submit-form input[type="file"],.team-submit-form textarea{box-sizing:border-box;width:100%;max-width:100%;padding:10px;background:#101d27;border:1px solid #294452;border-radius:4px;color:#eaf7fb;font:12px Inter,sans-serif}
+.team-submit-form input[type="file"]{font-size:11px}
+.team-submit-form textarea{resize:vertical;min-height:54px}
+.team-submit-form .join-error{margin:12px 0 0;color:#00d9f4}
+@media(max-width:480px){.team-submit-form{padding:12px}.team-submit-form .primary-button{width:100%}}
