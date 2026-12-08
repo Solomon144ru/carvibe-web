@@ -7,6 +7,8 @@ import './App.css'
 function App() {
   const mapElementRef = useRef(null)
   const mapInstanceRef = useRef(null)
+  const teamMapElementRef = useRef(null)
+  const teamMapInstanceRef = useRef(null)
   const [user, setUser] = useState(null)
   const [organization, setOrganization] = useState(null)
   const [games, setGames] = useState([])
@@ -20,6 +22,10 @@ function App() {
   const [joinedTeam, setJoinedTeam] = useState(null)
   const [joiningTeam, setJoiningTeam] = useState(false)
   const [joinError, setJoinError] = useState('')
+  const [teamAccessToken, setTeamAccessToken] = useState('')
+  const [teamSession, setTeamSession] = useState(null)
+  const [teamLoading, setTeamLoading] = useState(false)
+  const [teamError, setTeamError] = useState('')
   const [fullName, setFullName] = useState('')
   const [authError, setAuthError] = useState('')
   const [notice, setNotice] = useState('')
@@ -106,6 +112,45 @@ function App() {
       if (mapInstanceRef.current === map) mapInstanceRef.current = null
     }
   }, [selectedGame?.id, selectedGame?.points])
+
+  useEffect(() => {
+    if (!teamSession || !teamMapElementRef.current) return
+    const points = teamSession.checkpoints || []
+    const validPoints = points.filter(point =>
+      Number.isFinite(Number(point.latitude)) &&
+      Number.isFinite(Number(point.longitude)) &&
+      Math.abs(Number(point.latitude)) <= 90 &&
+      Math.abs(Number(point.longitude)) <= 180
+    )
+    const coordinates = validPoints.map(point => [Number(point.latitude), Number(point.longitude)])
+    const map = L.map(teamMapElementRef.current, { scrollWheelZoom: false })
+    teamMapInstanceRef.current = map
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19
+    }).addTo(map)
+    validPoints.forEach((point, index) => {
+      const marker = L.circleMarker(coordinates[index], {
+        radius: 10, color: '#06202a', weight: 2, fillColor: '#00cde9', fillOpacity: 1
+      }).addTo(map)
+      marker.bindTooltip(String(index + 1), { permanent: true, direction: 'center', className: 'carvibe-map-label' })
+      marker.bindPopup(`<strong>${index + 1}. ${String(point.title || 'Контрольная точка').replace(/[<>&]/g, '')}</strong>`)
+    })
+    if (coordinates.length > 1) {
+      L.polyline(coordinates, { color: '#00cde9', weight: 4, opacity: 0.9 }).addTo(map)
+      map.fitBounds(coordinates, { padding: [35, 35] })
+    } else if (coordinates.length === 1) {
+      map.setView(coordinates[0], 15)
+    } else {
+      map.setView([55.7500, 37.6200], 11)
+    }
+    const timer = window.setTimeout(() => map.invalidateSize(), 100)
+    return () => {
+      window.clearTimeout(timer)
+      map.remove()
+      if (teamMapInstanceRef.current === map) teamMapInstanceRef.current = null
+    }
+  }, [teamSession?.game?.id, teamSession?.checkpoints])
 
   async function loadWorkspace(currentUser) {
     try {
@@ -218,6 +263,31 @@ function App() {
     } finally {
       setJoiningTeam(false)
     }
+  }
+
+  async function openTeamSession(token) {
+    setTeamLoading(true)
+    setTeamError('')
+    try {
+      const { data, error } = await supabase.rpc('get_carvibe_team_session', {
+        p_access_token: token.trim()
+      })
+      if (error) throw error
+      if (!data?.team || !data?.game) throw new Error('Команда не найдена или квест пока недоступен')
+      setTeamSession(data)
+      setTeamAccessToken(token.trim())
+      setJoinedTeam(null)
+    } catch (error) {
+      setTeamError(error.message || 'Не удалось открыть кабинет команды')
+    } finally {
+      setTeamLoading(false)
+    }
+  }
+
+  async function signOutTeam() {
+    setTeamSession(null)
+    setTeamAccessToken('')
+    setTeamError('')
   }
 
   async function signOut() {
@@ -400,7 +470,34 @@ function App() {
       </header>
 
       <main>
-        {!user ? (
+        {teamSession ? (
+          <section className="dashboard team-dashboard">
+            <div className="dashboard-heading">
+              <div><div className="section-kicker">CARVIBE / TEAM ACCESS</div><h1>КАБИНЕТ<br /><span>УЧАСТНИКА</span></h1><p>{teamSession.game.title} · {teamSession.game.city || 'Город не указан'}</p></div>
+              <button className="outline-button" onClick={signOutTeam}>ВЫЙТИ ИЗ КАБИНЕТА КОМАНДЫ</button>
+            </div>
+            <div className="team-welcome-panel">
+              <div className="section-kicker">ТВОЯ КОМАНДА</div>
+              <h2>{teamSession.team.team_name}</h2>
+              <p>{teamSession.game.description || 'Добро пожаловать в автоквест! Изучи маршрут и задания.'}</p>
+              <div className="team-progress"><b>{teamSession.checkpoints?.length || 0}</b><span>ТОЧЕК НА МАРШРУТЕ</span></div>
+            </div>
+            <section className="map-panel">
+              <div className="map-panel-heading"><div><div className="section-kicker">CARVIBE / GPS MAP</div><h3>КАРТА ТВОЕГО МАРШРУТА</h3></div><span>{teamSession.checkpoints?.length || 0} ТОЧЕК</span></div>
+              <div ref={teamMapElementRef} className="organizer-map" />
+              <p className="map-hint">На карте отмечены контрольные точки автоквеста. Соблюдай правила дорожного движения.</p>
+            </section>
+            <div className="team-task-heading"><div className="section-kicker">ТВОИ ЗАДАНИЯ</div><h2>КОНТРОЛЬНЫЕ ТОЧКИ</h2></div>
+            <div className="team-task-list">
+              {(teamSession.checkpoints || []).length === 0 ? <div className="empty-state">Организатор ещё не добавил контрольные точки.</div> : teamSession.checkpoints.map((point, index) => (
+                <article className="team-task-card" key={point.id}>
+                  <div className="team-task-number">{String(index + 1).padStart(2, '0')}</div>
+                  <div className="team-task-content"><div className="section-kicker">КОНТРОЛЬНАЯ ТОЧКА</div><h3>{point.title}</h3><p>{point.task_description || 'Задание для этой точки пока не добавлено.'}</p><div className="team-task-meta"><span>{point.score} БАЛЛОВ</span><span>РАДИУС {point.activation_radius} М</span></div></div>
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : !user ? (
           <>
             <section className="hero">
               <div className="hero-copy">
@@ -418,7 +515,13 @@ function App() {
                   {joinError && <div className="join-error">{joinError}</div>}
                   <button className="primary-button" disabled={joiningTeam}>{joiningTeam ? 'ПОДКЛЮЧАЕМ…' : 'ПРИСОЕДИНИТЬСЯ К КВЕСТУ'}</button>
                 </form>
-                {joinedTeam && <div className="joined-team-panel"><div className="section-kicker">КОМАНДА ЗАРЕГИСТРИРОВАНА</div><h3>{joinedTeam.game_title}</h3><p>{joinedTeam.city || 'Город не указан'} · Команда: {joinedTeam.team_name}</p><small>Сохрани код доступа команды: <b>{joinedTeam.access_token}</b></small></div>}
+                <form className="team-access-form" onSubmit={event => { event.preventDefault(); openTeamSession(teamAccessToken) }}>
+                  <div className="section-kicker">УЖЕ ЗАРЕГИСТРИРОВАНЫ?</div>
+                  <label>Персональный код доступа команды<input required value={teamAccessToken} onChange={event => setTeamAccessToken(event.target.value)} placeholder="Вставь сохранённый код доступа" /></label>
+                  {teamError && <div className="join-error">{teamError}</div>}
+                  <button className="primary-button" disabled={teamLoading}>{teamLoading ? 'ОТКРЫВАЕМ…' : 'ВОЙТИ В КАБИНЕТ КОМАНДЫ'}</button>
+                </form>
+                {joinedTeam && <div className="joined-team-panel"><div className="section-kicker">КОМАНДА ЗАРЕГИСТРИРОВАНА</div><h3>{joinedTeam.game_title}</h3><p>{joinedTeam.city || 'Город не указан'} · Команда: {joinedTeam.team_name}</p><small>Сохрани код доступа команды: <b>{joinedTeam.access_token}</b></small><button className="primary-button team-open-button" type="button" onClick={() => openTeamSession(joinedTeam.access_token)}>ОТКРЫТЬ КАБИНЕТ КОМАНДЫ ↗</button></div>}
                 <div className="hero-proof"><span>01 / ПЛАНИРУЙ</span><span>02 / ЗАПУСКАЙ</span><span>03 / ПОБЕЖДАЙ</span></div>
               </div>
               <div className="hero-visual">
