@@ -209,7 +209,6 @@ function App() {
     setLiveHistoryLoading(true)
     setLiveError('')
     setLiveHistoryTeam(team)
-    setLiveHistoryViewOnly(false)
     try {
       const { data, error } = await supabase
         .from('team_locations')
@@ -267,6 +266,12 @@ function App() {
     const timer = window.setInterval(() => loadLiveLocations(selectedGame), 15000)
     return () => window.clearInterval(timer)
   }, [isJudge, selectedGame?.id])
+
+  useEffect(() => {
+    if (!isJudge || !selectedGame?.id || !liveHistoryTeam?.team_id) return
+    const timer = window.setInterval(() => loadTeamLocationHistory(liveHistoryTeam), 15000)
+    return () => window.clearInterval(timer)
+  }, [isJudge, selectedGame?.id, liveHistoryTeam?.team_id])
 
   useEffect(() => {
     if (!isJudge || !selectedGame?.id || !liveMapElementRef.current) return
