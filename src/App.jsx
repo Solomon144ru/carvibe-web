@@ -911,6 +911,11 @@ function App() {
                     <button className="primary-button compact" type="button" onClick={() => loadLiveLocations(selectedGame)} disabled={liveLoading}>{liveLoading ? 'ОБНОВЛЯЕМ…' : 'ОБНОВИТЬ КАРТУ'}</button>
                   </div>
                   {liveError && <p className="join-error" role="alert">{liveError}</p>}
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, margin: '12px 0 16px' }}>
+                    <div className="stat-card"><small>КОМАНД С GPS</small><strong>{liveLocations.length}</strong></div>
+                    <div className="stat-card"><small>АКТИВНЫ СЕЙЧАС</small><strong style={{ color: '#00e0a4' }}>{liveLocations.filter(item => getLiveStatus(item.recorded_at).label === 'АКТИВНА').length}</strong></div>
+                    <div className="stat-card"><small>ПОСЛЕДНИЙ СИГНАЛ</small><strong style={{ fontSize: 13 }}>{liveLocations.length ? new Date(Math.max(...liveLocations.map(item => new Date(item.recorded_at).getTime()))).toLocaleTimeString('ru-RU') : '—'}</strong></div>
+                  </div>
                   <div ref={liveMapElementRef} className="organizer-map" />
                   <p className="map-hint">Карта обновляется автоматически каждые 15 секунд. Координаты появятся, когда команды разрешат доступ к геопозиции.</p>
                   <div className="point-list">{liveLocations.length ? liveLocations.map(item => { const status = getLiveStatus(item.recorded_at); return <article className="point-row" key={item.team_id}><div><b>{item.team_name}</b><small>{Number(item.latitude).toFixed(5)}, {Number(item.longitude).toFixed(5)} · {new Date(item.recorded_at).toLocaleString('ru-RU')}</small></div><span style={{ color: status.color, border: '1px solid ' + status.color, borderRadius: 999, padding: '5px 9px', fontSize: 11, fontWeight: 800, whiteSpace: 'nowrap' }}>{status.label}</span></article>}) : <div className="empty-state">Пока нет координат команд. Участники должны открыть кабинет команды и разрешить геолокацию.</div>}</div>
