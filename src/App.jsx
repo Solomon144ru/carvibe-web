@@ -34,6 +34,7 @@ function App() {
   const [judgeEmail, setJudgeEmail] = useState('')
   const [judgeBusy, setJudgeBusy] = useState(false)
   const [organizationMembers, setOrganizationMembers] = useState([])
+  const [isJudge, setIsJudge] = useState(false)
   const [fullName, setFullName] = useState('')
   const [authError, setAuthError] = useState('')
   const [notice, setNotice] = useState('')
@@ -172,6 +173,8 @@ function App() {
         .maybeSingle()
       if (judgeMembershipError) throw judgeMembershipError
 
+      const hasJudgeRole = Boolean(judgeMembership?.organizations)
+      setIsJudge(hasJudgeRole)
       let org = judgeMembership?.organizations || null
 
       if (!org) {
@@ -255,6 +258,12 @@ function App() {
     } finally {
       setJudgeBusy(false)
     }
+  }
+
+  async function openJudgeGame(game) {
+    setSelectedGame({ ...game, points: [] })
+    setReviewSubmissions([])
+    await loadReviewSubmissions(game)
   }
 
   async function loadGames(orgId) {
@@ -725,12 +734,12 @@ function App() {
         ) : (
           <section className="dashboard">
             <div className="dashboard-heading">
-              <div><div className="section-kicker">CARVIBE / WORKSPACE</div><h1>КАБИНЕТ<br /><span>ОРГАНИЗАТОРА</span></h1><p>Привет, {user.user_metadata?.full_name || user.email}. Готовим следующий маршрут?</p></div>
+              <div><div className="section-kicker">CARVIBE / WORKSPACE</div><h1>КАБИНЕТ<br /><span>{isJudge ? 'СУДЬИ' : 'ОРГАНИЗАТОРА'}</span></h1><p>Привет, {user.user_metadata?.full_name || user.email}. Готовим следующий маршрут?</p></div>
               <div className="dashboard-mark">CV<span> / LIVE</span></div>
             </div>
             {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice('')}>×</button></div>}
             {!organization && <div className="notice">Подключаем рабочее пространство… Если загрузка затянулась, проверь политики доступа Supabase.</div>}
-            {organization && organization.created_by === user.id && (
+            {!isJudge && organization && organization.created_by === user.id && (
               <section className="map-panel" style={{ marginBottom: '24px' }}>
                 <div className="map-panel-heading">
                   <div><div className="section-kicker">CARVIBE / TEAM ACCESS</div><h3>УПРАВЛЕНИЕ СУДЬЯМИ</h3></div>
@@ -757,23 +766,23 @@ function App() {
             )}
             {selectedGame ? (
               <div className="workspace-panel">
-                <button className="back-link" onClick={() => { setSelectedGame(null); setShowPointForm(false) }}>← К МОИМ КВЕСТАМ</button>
+                <button className="back-link" onClick={() => { setSelectedGame(null); setShowPointForm(false); setReviewSubmissions([]) }}>← {isJudge ? 'К СПИСКУ КВЕСТОВ' : 'К МОИМ КВЕСТАМ'}</button>
                 <div className="workspace-title"><div><div className="section-kicker">МАРШРУТ / {selectedGame.city || 'ГОРОД НЕ УКАЗАН'}</div><h2>{selectedGame.title}</h2></div><span className={'status-pill ' + selectedGame.status}>{selectedGame.status === 'published' ? 'ОПУБЛИКОВАН' : selectedGame.status === 'active' ? 'АКТИВЕН' : 'ЧЕРНОВИК'}</span></div>
-                {selectedGame.status === 'published' && selectedGame.join_code && <div className="join-code-panel"><div><div className="section-kicker">КОД ДЛЯ УЧАСТНИКОВ</div><strong>{selectedGame.join_code}</strong><small>Передай этот код командам для входа в квест.</small></div><button className="primary-button compact" onClick={() => copyJoinCode(selectedGame.join_code)}>СКОПИРОВАТЬ КОД</button></div>}
-                <div className="game-toolbar"><span>КОНТРОЛЬНЫЕ ТОЧКИ <b>{selectedGame.points?.length || 0}</b></span><button className="primary-button compact" onClick={() => { setEditingPointId(null); setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 }); setShowPointForm(!showPointForm) }}>＋ Добавить точку</button></div>
-                {showPointForm && <form className="editor-form" onSubmit={createPoint}>
+                {!isJudge && selectedGame.status === 'published' && selectedGame.join_code && <div className="join-code-panel"><div><div className="section-kicker">КОД ДЛЯ УЧАСТНИКОВ</div><strong>{selectedGame.join_code}</strong><small>Передай этот код командам для входа в квест.</small></div><button className="primary-button compact" onClick={() => copyJoinCode(selectedGame.join_code)}>СКОПИРОВАТЬ КОД</button></div>}
+                {!isJudge && <div className="game-toolbar"><span>КОНТРОЛЬНЫЕ ТОЧКИ <b>{selectedGame.points?.length || 0}</b></span><button className="primary-button compact" onClick={() => { setEditingPointId(null); setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 }); setShowPointForm(!showPointForm) }}>＋ Добавить точку</button></div>}
+                {!isJudge && showPointForm && <form className="editor-form" onSubmit={createPoint}>
                   <label>Название точки<input required value={pointForm.title} onChange={e => setPointForm({ ...pointForm, title: e.target.value })} placeholder="Например, Старт" /></label>
                   <div className="form-row"><label>Широта<input required type="number" step="any" value={pointForm.latitude} onChange={e => setPointForm({ ...pointForm, latitude: e.target.value })} placeholder="55.7500" /></label><label>Долгота<input required type="number" step="any" value={pointForm.longitude} onChange={e => setPointForm({ ...pointForm, longitude: e.target.value })} placeholder="37.6200" /></label></div>
                   <label>Задание<textarea value={pointForm.task_description} onChange={e => setPointForm({ ...pointForm, task_description: e.target.value })} placeholder="Что должна сделать команда?" /></label>
                   <div className="form-row"><label>Баллы<input type="number" min="0" value={pointForm.score} onChange={e => setPointForm({ ...pointForm, score: e.target.value })} /></label><label>Радиус активации, м<input type="number" min="10" max="1000" value={pointForm.activation_radius} onChange={e => setPointForm({ ...pointForm, activation_radius: e.target.value })} /></label></div>
                   <button className="primary-button" disabled={saving}>{saving ? 'СОХРАНЯЕМ…' : editingPointId ? 'СОХРАНИТЬ ИЗМЕНЕНИЯ' : 'СОХРАНИТЬ ТОЧКУ'}</button><button type="button" className="row-action" onClick={() => { setShowPointForm(false); setEditingPointId(null); setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 }) }}>ОТМЕНА</button>
                 </form>}
-                <section className="map-panel">
+                {!isJudge && <section className="map-panel">
                   <div className="map-panel-heading"><div><div className="section-kicker">CARVIBE / GPS MAP</div><h3>КАРТА МАРШРУТА</h3></div><span>{selectedGame.points?.length || 0} ТОЧЕК</span></div>
                   <div ref={mapElementRef} className="organizer-map" />
                   <p className="map-hint">Метки пронумерованы в порядке прохождения. Линия соединяет точки маршрута.</p>
                 </section>
-                <div className="point-list">{(selectedGame.points || []).length === 0 ? <div className="empty-state">На маршруте пока нет точек. Добавь первую GPS-метку.</div> : selectedGame.points.map((point, index) => <article className="point-row" key={point.id}><span className="point-index">{String(index + 1).padStart(2, '0')}</span><div><b>{point.title}</b><small>{point.latitude}, {point.longitude} · {point.score} баллов · радиус {point.activation_radius} м</small>{point.task_description && <p>{point.task_description}</p>}</div><button className="row-action" disabled={saving || index === 0} onClick={() => movePoint(index, -1)}>↑ ВЫШЕ</button><button className="row-action" disabled={saving || index === selectedGame.points.length - 1} onClick={() => movePoint(index, 1)}>↓ НИЖЕ</button><button className="row-action" onClick={() => startEditPoint(point)}>ИЗМЕНИТЬ</button><button className="row-action" disabled={saving} onClick={() => deletePoint(point)}>УДАЛИТЬ</button></article>)}</div>
+                <div className="point-list">{(selectedGame.points || []).length === 0 ? <div className="empty-state">На маршруте пока нет точек. Добавь первую GPS-метку.</div> : selectedGame.points.map((point, index) => <article className="point-row" key={point.id}><span className="point-index">{String(index + 1).padStart(2, '0')}</span><div><b>{point.title}</b><small>{point.latitude}, {point.longitude} · {point.score} баллов · радиус {point.activation_radius} м</small>{point.task_description && <p>{point.task_description}</p>}</div><button className="row-action" disabled={saving || index === 0} onClick={() => movePoint(index, -1)}>↑ ВЫШЕ</button><button className="row-action" disabled={saving || index === selectedGame.points.length - 1} onClick={() => movePoint(index, 1)}>↓ НИЖЕ</button><button className="row-action" onClick={() => startEditPoint(point)}>ИЗМЕНИТЬ</button><button className="row-action" disabled={saving} onClick={() => deletePoint(point)}>УДАЛИТЬ</button></article>)}</div></section>}
                 <section className="map-panel review-panel">
                   <div className="map-panel-heading">
                     <div><div className="section-kicker">CARVIBE / JUDGE DESK</div><h3>ПРОВЕРКА ФОТОГРАФИЙ</h3></div>
@@ -803,15 +812,15 @@ function App() {
               </div>
             ) : (
               <>
-                <div className="dashboard-stats"><div><b>{games.length.toString().padStart(2, '0')}</b><span>МОИ КВЕСТЫ</span></div><div><b>{games.reduce((sum, game) => sum + (game.checkpoints?.length || 0), 0).toString().padStart(2, '0')}</b><span>GPS-МЕТОК</span></div><div><b>50</b><span>КОМАНД В ИГРЕ</span></div></div>
-                <div className="game-toolbar"><h2>МОИ АВТОКВЕСТЫ</h2><button className="primary-button compact" onClick={() => setShowGameForm(!showGameForm)}>＋ Создать автоквест</button></div>
-                {showGameForm && <form className="editor-form" onSubmit={createGame}>
+                <div className="dashboard-stats"><div><b>{games.length.toString().padStart(2, '0')}</b><span>{isJudge ? 'ДОСТУПНЫЕ КВЕСТЫ' : 'МОИ КВЕСТЫ'}</span></div>{!isJudge && <><div><b>{games.reduce((sum, game) => sum + (game.checkpoints?.length || 0), 0).toString().padStart(2, '0')}</b><span>GPS-МЕТОК</span></div><div><b>50</b><span>КОМАНД В ИГРЕ</span></div></>}</div>
+                <div className="game-toolbar"><h2>{isJudge ? 'КВЕСТЫ ДЛЯ ПРОВЕРКИ' : 'МОИ АВТОКВЕСТЫ'}</h2>{!isJudge && <button className="primary-button compact" onClick={() => setShowGameForm(!showGameForm)}>＋ Создать автоквест</button>}</div>
+                {!isJudge && showGameForm && <form className="editor-form" onSubmit={createGame}>
                   <div className="form-row"><label>Название квеста<input required value={gameForm.title} onChange={e => setGameForm({ ...gameForm, title: e.target.value })} placeholder="Ночной заезд" /></label><label>Город<input value={gameForm.city} onChange={e => setGameForm({ ...gameForm, city: e.target.value })} placeholder="Железнодорожный" /></label></div>
                   <label>Описание<textarea value={gameForm.description} onChange={e => setGameForm({ ...gameForm, description: e.target.value })} placeholder="Кратко опиши приключение" /></label>
                   <label>Максимум команд<input type="number" min="1" max="50" value={gameForm.max_teams} onChange={e => setGameForm({ ...gameForm, max_teams: e.target.value })} /></label>
                   <button className="primary-button" disabled={saving}>{saving ? 'СОХРАНЯЕМ…' : 'СОЗДАТЬ КВЕСТ'}</button>
                 </form>}
-                <div className="game-list">{games.length === 0 ? <div className="empty-state"><span className="empty-icon">⌖</span><h3>ТВОЙ ПЕРВЫЙ МАРШРУТ ЖДЁТ</h3><p>Создай автоквест — добавь город, GPS-точки и задания для команд.</p><button className="text-link" onClick={() => setShowGameForm(true)}>＋ Создать первый квест</button></div> : games.map(game => <article className="game-row" key={game.id}><div className="game-symbol">⌖</div><div className="game-info"><b>{game.title}</b><span>{game.city || 'Город не указан'} · {game.checkpoints?.length || 0} точек · до {game.max_teams} команд</span></div><span className={'status-pill ' + game.status}>{game.status === 'published' ? 'ОПУБЛИКОВАН' : game.status === 'active' ? 'АКТИВЕН' : 'ЧЕРНОВИК'}</span>{game.status === 'published' && game.join_code && <button className="row-action" onClick={() => copyJoinCode(game.join_code)}>КОД: {game.join_code} ⧉</button>}<button className="row-action" onClick={() => loadPoints(game)}>ОТКРЫТЬ ↗</button>{game.status === 'draft' && <button className="row-action publish-action" onClick={() => changeStatus(game, 'published')}>ОПУБЛИКОВАТЬ</button>}</article>)}</div>
+                <div className="game-list">{games.length === 0 ? <div className="empty-state"><span className="empty-icon">⌖</span><h3>ТВОЙ ПЕРВЫЙ МАРШРУТ ЖДЁТ</h3><p>Создай автоквест — добавь город, GPS-точки и задания для команд.</p><button className="text-link" onClick={() => setShowGameForm(true)}>＋ Создать первый квест</button></div> : games.map(game => <article className="game-row" key={game.id}><div className="game-symbol">⌖</div><div className="game-info"><b>{game.title}</b><span>{game.city || 'Город не указан'} · {game.checkpoints?.length || 0} точек · до {game.max_teams} команд</span></div><span className={'status-pill ' + game.status}>{game.status === 'published' ? 'ОПУБЛИКОВАН' : game.status === 'active' ? 'АКТИВЕН' : 'ЧЕРНОВИК'}</span>{game.status === 'published' && game.join_code && <button className="row-action" onClick={() => copyJoinCode(game.join_code)}>КОД: {game.join_code} ⧉</button>}<button className="row-action" onClick={() => isJudge ? openJudgeGame(game) : loadPoints(game)}>{isJudge ? 'ОТКРЫТЬ ЗАЯВКИ ↗' : 'ОТКРЫТЬ ↗'}</button>{!isJudge && game.status === 'draft' && <button className="row-action publish-action" onClick={() => changeStatus(game, 'published')}>ОПУБЛИКОВАТЬ</button>}</article>)}</div>
               </>
             )}
           </section>
