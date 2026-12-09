@@ -37,6 +37,7 @@ function App() {
   const [liveHistoryTeam, setLiveHistoryTeam] = useState(null)
   const [liveHistoryPoints, setLiveHistoryPoints] = useState([])
   const [liveHistoryLoading, setLiveHistoryLoading] = useState(false)
+  const [liveHistoryViewOnly, setLiveHistoryViewOnly] = useState(false)
   const liveHistoryLineRef = useRef(null)
   const liveMapElementRef = useRef(null)
   const liveMapInstanceRef = useRef(null)
@@ -208,6 +209,7 @@ function App() {
     setLiveHistoryLoading(true)
     setLiveError('')
     setLiveHistoryTeam(team)
+    setLiveHistoryViewOnly(false)
     try {
       const { data, error } = await supabase
         .from('team_locations')
@@ -295,7 +297,7 @@ function App() {
     const points = liveLocations.filter(item =>
       Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude))
     )
-    points.forEach(item => {
+    if (!liveHistoryViewOnly) points.forEach(item => {
       const status = getLiveStatus(item.recorded_at)
       const marker = L.circleMarker([Number(item.latitude), Number(item.longitude)], {
         radius: 9, color: '#06202a', weight: 2, fillColor: status.color, fillOpacity: 1
@@ -317,7 +319,7 @@ function App() {
     } else {
       map.setView([55.7500, 37.6200], 11)
     }
-  }, [liveLocations, liveHistoryPoints])
+  }, [liveLocations, liveHistoryPoints, liveHistoryViewOnly])
 
   async function loadWorkspace(currentUser) {
     try {
@@ -959,7 +961,7 @@ function App() {
                   <p className="map-hint">Карта обновляется автоматически каждые 15 секунд. Координаты появятся, когда команды разрешат доступ к геопозиции.</p>
                   <div className="point-list">{liveLocations.length ? liveLocations.map(item => { const status = getLiveStatus(item.recorded_at); return <article className="point-row" key={item.team_id}><div><b>{item.team_name}</b><small>{Number(item.latitude).toFixed(5)}, {Number(item.longitude).toFixed(5)} · {new Date(item.recorded_at).toLocaleString('ru-RU')}</small></div><span style={{ color: status.color, border: '1px solid ' + status.color, borderRadius: 999, padding: '5px 9px', fontSize: 11, fontWeight: 800, whiteSpace: 'nowrap' }}>{status.label}</span><button className="row-action" type="button" onClick={() => loadTeamLocationHistory(item)} disabled={liveHistoryLoading}>{liveHistoryTeam?.team_id === item.team_id && liveHistoryLoading ? 'ЗАГРУЖАЕМ…' : 'ИСТОРИЯ'}</button></article>}) : <div className="empty-state">Пока нет координат команд. Участники должны открыть кабинет команды и разрешить геолокацию.</div>}</div>
                   {liveHistoryTeam && <div style={{ marginTop: 14, padding: 14, border: '1px solid rgba(54,163,255,.35)', borderRadius: 12 }}>
-                    <div className="map-panel-heading"><div><b>МАРШРУТ: {liveHistoryTeam.team_name}</b><small>{liveHistoryPoints.length} сохранённых GPS-точек</small></div><button className="row-action" type="button" onClick={() => { setLiveHistoryTeam(null); setLiveHistoryPoints([]) }}>СБРОСИТЬ</button></div>
+                    <div className="map-panel-heading"><div><b>МАРШРУТ: {liveHistoryTeam.team_name}</b><small>{liveHistoryPoints.length} сохранённых GPS-точек</small></div><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{liveHistoryPoints.length > 1 && <button className="primary-button compact" type="button" onClick={() => setLiveHistoryViewOnly(value => !value)}>{liveHistoryViewOnly ? 'ВЕРНУТЬ LIVE-МЕТКИ' : 'ПОКАЗАТЬ ВЕСЬ МАРШРУТ'}</button>}<button className="row-action" type="button" onClick={() => { setLiveHistoryTeam(null); setLiveHistoryPoints([]); setLiveHistoryViewOnly(false) }}>СБРОСИТЬ</button></div></div>
                     {liveHistoryLoading ? <p className="map-hint">Загружаем историю перемещения…</p> : liveHistoryPoints.length > 0 ? <p className="map-hint">Синяя линия показывает сохранённый маршрут. Период: {new Date(liveHistoryPoints[0].recorded_at).toLocaleString('ru-RU')} — {new Date(liveHistoryPoints[liveHistoryPoints.length - 1].recorded_at).toLocaleString('ru-RU')}.</p> : <p className="map-hint">Для этой команды пока нет сохранённой истории GPS.</p>}
                   </div>}
                 </section>}
