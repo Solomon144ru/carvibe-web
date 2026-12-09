@@ -205,9 +205,11 @@ function App() {
   }
 
   function getTeamRouteStats(points) {
-    if (!points?.length) return { distance: '—', duration: '—', lastActivity: '—' }
+    if (!points?.length) return { distance: '—', duration: '—', lastActivity: '—', currentSpeed: '—', maxSpeed: '—' }
     const toRad = value => value * Math.PI / 180
     let distanceMeters = 0
+    let currentSpeed = null
+    let maxSpeed = 0
     for (let i = 1; i < points.length; i += 1) {
       const previous = points[i - 1]
       const current = points[i]
@@ -218,7 +220,15 @@ function App() {
       const a = Math.sin(deltaLat / 2) ** 2
         + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(deltaLon / 2) ** 2
       const segmentMeters = 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+      const elapsedSeconds = (new Date(current.recorded_at).getTime() - new Date(previous.recorded_at).getTime()) / 1000
       if (segmentMeters >= 5) distanceMeters += segmentMeters
+      if (elapsedSeconds > 0 && segmentMeters >= 5) {
+        const speedKmh = segmentMeters / elapsedSeconds * 3.6
+        if (speedKmh <= 160) {
+          maxSpeed = Math.max(maxSpeed, speedKmh)
+          if (i === points.length - 1) currentSpeed = speedKmh
+        }
+      }
     }
     const firstTime = new Date(points[0].recorded_at).getTime()
     const lastPoint = points[points.length - 1]
@@ -231,7 +241,9 @@ function App() {
         ? (distanceMeters / 1000).toFixed(2) + ' км'
         : Math.round(distanceMeters) + ' м',
       duration: hours ? hours + ' ч ' + minutes + ' мин' : minutes + ' мин',
-      lastActivity: new Date(lastPoint.recorded_at).toLocaleString('ru-RU')
+      lastActivity: new Date(lastTime).toLocaleString('ru-RU'),
+      currentSpeed: currentSpeed === null ? '—' : currentSpeed.toFixed(1) + ' км/ч',
+      maxSpeed: maxSpeed > 0 ? maxSpeed.toFixed(1) + ' км/ч' : '—'
     }
   }
 
@@ -1002,6 +1014,8 @@ function App() {
                       <div className="stat-card"><small>ПРОЙДЕНО</small><strong>{stats.distance}</strong></div>
                       <div className="stat-card"><small>ВРЕМЯ В ПУТИ</small><strong>{stats.duration}</strong></div>
                       <div className="stat-card"><small>ПОСЛЕДНЯЯ АКТИВНОСТЬ</small><strong style={{ fontSize: 12 }}>{stats.lastActivity}</strong></div>
+                      <div className="stat-card"><small>ТЕКУЩАЯ СКОРОСТЬ</small><strong>{stats.currentSpeed}</strong></div>
+                      <div className="stat-card"><small>МАКСИМАЛЬНАЯ СКОРОСТЬ</small><strong>{stats.maxSpeed}</strong></div>
                     </div> })()}
                     {liveHistoryLoading ? <p className="map-hint">Загружаем историю перемещения…</p> : liveHistoryPoints.length > 0 ? <p className="map-hint">Синяя линия показывает сохранённый маршрут. Период: {new Date(liveHistoryPoints[0].recorded_at).toLocaleString('ru-RU')} — {new Date(liveHistoryPoints[liveHistoryPoints.length - 1].recorded_at).toLocaleString('ru-RU')}. Расстояние приблизительное; GPS-погрешность менее 5 м на отрезке не учитывается.</p> : <p className="map-hint">Для этой команды пока нет сохранённой истории GPS.</p>}
                   </div>}
