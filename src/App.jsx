@@ -179,7 +179,7 @@ function App() {
       map.remove()
       if (teamMapInstanceRef.current === map) teamMapInstanceRef.current = null
     }
-  }, [teamSession?.game?.id, teamSession?.checkpoints, teamProgress, teamMapCheckpoints])
+  }, [teamSession?.game?.id, teamSession?.checkpoints, teamProgress])
 
   useEffect(() => {
     if (!teamSession || !teamAccessToken) return
