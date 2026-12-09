@@ -408,11 +408,13 @@ function App() {
     setReviewLoading(true)
     setReviewError('')
     try {
-      const { data: submissions, error } = await supabase
+      let submissionsQuery = supabase
         .from('team_submissions')
         .select('*')
         .eq('game_id', game.id)
         .order('created_at', { ascending: false })
+      if (isJudge) submissionsQuery = submissionsQuery.eq('status', 'pending')
+      const { data: submissions, error } = await submissionsQuery
       if (error) throw error
 
       const teamIds = [...new Set((submissions || []).map(item => item.team_id))]
@@ -820,7 +822,7 @@ function App() {
                   <label>Максимум команд<input type="number" min="1" max="50" value={gameForm.max_teams} onChange={e => setGameForm({ ...gameForm, max_teams: e.target.value })} /></label>
                   <button className="primary-button" disabled={saving}>{saving ? 'СОХРАНЯЕМ…' : 'СОЗДАТЬ КВЕСТ'}</button>
                 </form>}
-                <div className="game-list">{games.length === 0 ? <div className="empty-state"><span className="empty-icon">⌖</span><h3>ТВОЙ ПЕРВЫЙ МАРШРУТ ЖДЁТ</h3><p>Создай автоквест — добавь город, GPS-точки и задания для команд.</p><button className="text-link" onClick={() => setShowGameForm(true)}>＋ Создать первый квест</button></div> : games.map(game => <article className="game-row" key={game.id}><div className="game-symbol">⌖</div><div className="game-info"><b>{game.title}</b><span>{game.city || 'Город не указан'} · {game.checkpoints?.length || 0} точек · до {game.max_teams} команд</span></div><span className={'status-pill ' + game.status}>{game.status === 'published' ? 'ОПУБЛИКОВАН' : game.status === 'active' ? 'АКТИВЕН' : 'ЧЕРНОВИК'}</span>{game.status === 'published' && game.join_code && <button className="row-action" onClick={() => copyJoinCode(game.join_code)}>КОД: {game.join_code} ⧉</button>}<button className="row-action" onClick={() => isJudge ? openJudgeGame(game) : loadPoints(game)}>{isJudge ? 'ОТКРЫТЬ ЗАЯВКИ ↗' : 'ОТКРЫТЬ ↗'}</button>{!isJudge && game.status === 'draft' && <button className="row-action publish-action" onClick={() => changeStatus(game, 'published')}>ОПУБЛИКОВАТЬ</button>}</article>)}</div>
+                <div className="game-list">{games.length === 0 ? <div className="empty-state"><span className="empty-icon">⌖</span><h3>{isJudge ? 'ПОКА НЕТ ДОСТУПНЫХ КВЕСТОВ' : 'ТВОЙ ПЕРВЫЙ МАРШРУТ ЖДЁТ'}</h3><p>{isJudge ? 'Организатор ещё не предоставил доступ к автоквестам.' : 'Создай автоквест — добавь город, GPS-точки и задания для команд.'}</p>{!isJudge && <button className="text-link" onClick={() => setShowGameForm(true)}>＋ Создать первый квест</button>}</div> : games.map(game => <article className="game-row" key={game.id}><div className="game-symbol">⌖</div><div className="game-info"><b>{game.title}</b><span>{game.city || 'Город не указан'} · {game.checkpoints?.length || 0} точек · до {game.max_teams} команд</span></div><span className={'status-pill ' + game.status}>{game.status === 'published' ? 'ОПУБЛИКОВАН' : game.status === 'active' ? 'АКТИВЕН' : 'ЧЕРНОВИК'}</span>{game.status === 'published' && game.join_code && <button className="row-action" onClick={() => copyJoinCode(game.join_code)}>КОД: {game.join_code} ⧉</button>}<button className="row-action" onClick={() => isJudge ? openJudgeGame(game) : loadPoints(game)}>{isJudge ? 'ОТКРЫТЬ ЗАЯВКИ ↗' : 'ОТКРЫТЬ ↗'}</button>{!isJudge && game.status === 'draft' && <button className="row-action publish-action" onClick={() => changeStatus(game, 'published')}>ОПУБЛИКОВАТЬ</button>}</article>)}</div>
               </>
             )}
           </section>
