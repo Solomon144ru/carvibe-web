@@ -55,10 +55,15 @@ function App() {
   const [showPointForm, setShowPointForm] = useState(false)
   const [editingPointId, setEditingPointId] = useState(null)
   const [gameForm, setGameForm] = useState({ title: '', city: '', description: '', max_teams: 50 })
-  const [pointForm, setPointForm] = useState({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 })
+  const [pointForm, setPointForm] = useState({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50, reveal_next_location: false })
   const visibleTeamCheckpoints = (teamSession?.checkpoints || []).filter(point => {
     const progress = teamProgress.find(item => item.checkpoint_id === point.id)
     return progress?.is_unlocked || progress?.is_completed
+  })
+  const teamMapCheckpoints = visibleTeamCheckpoints.filter((point, index) => {
+    if (teamProgress.find(item => item.checkpoint_id === point.id)?.is_completed) return true
+    if (index === 0) return true
+    return Boolean(visibleTeamCheckpoints[index - 1]?.reveal_next_location)
   })
 
   useEffect(() => {
@@ -139,7 +144,7 @@ function App() {
 
   useEffect(() => {
     if (!teamSession || !teamMapElementRef.current) return
-    const points = visibleTeamCheckpoints
+    const points = teamMapCheckpoints
     const validPoints = points.filter(point =>
       Number.isFinite(Number(point.latitude)) &&
       Number.isFinite(Number(point.longitude)) &&
@@ -174,7 +179,7 @@ function App() {
       map.remove()
       if (teamMapInstanceRef.current === map) teamMapInstanceRef.current = null
     }
-  }, [teamSession?.game?.id, teamSession?.checkpoints, teamProgress])
+  }, [teamSession?.game?.id, teamSession?.checkpoints, teamProgress, teamMapCheckpoints])
 
   useEffect(() => {
     if (!teamSession || !teamAccessToken) return
@@ -757,6 +762,7 @@ function App() {
       task_description: pointForm.task_description.trim() || null,
       score: Number(pointForm.score),
       activation_radius: Number(pointForm.activation_radius),
+      reveal_next_location: Boolean(pointForm.reveal_next_location),
       sort_order: editingPointId
         ? selectedGame.points.find(point => point.id === editingPointId)?.sort_order ?? 0
         : selectedGame.points.length
@@ -780,7 +786,7 @@ function App() {
         ? { ...game, checkpoints: [...(game.checkpoints || []), { id: data.id }] }
         : game))
     }
-    setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 })
+    setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50, reveal_next_location: false })
     setEditingPointId(null)
     setShowPointForm(false)
     setNotice(editingPointId ? 'Изменения точки сохранены.' : 'Контрольная точка сохранена.')
@@ -844,7 +850,8 @@ function App() {
       longitude: String(point.longitude ?? ''),
       task_description: point.task_description || '',
       score: point.score ?? 10,
-      activation_radius: point.activation_radius ?? 50
+      activation_radius: point.activation_radius ?? 50,
+      reveal_next_location: Boolean(point.reveal_next_location)
     })
     setEditingPointId(point.id)
     setShowPointForm(true)
@@ -914,7 +921,7 @@ function App() {
               {(teamSession.checkpoints || []).length === 0 ? <div className="empty-state">Организатор ещё не добавил контрольные точки.</div> : visibleTeamCheckpoints.map((point, index) => (
                 <article className="team-task-card" key={point.id}>
                   <div className="team-task-number">{String(index + 1).padStart(2, '0')}</div>
-                  <div className="team-task-content"><div className="section-kicker">КОНТРОЛЬНАЯ ТОЧКА</div><h3>{point.title}</h3><p>{point.task_description || 'Задание для этой точки пока не добавлено.'}</p><div className="team-task-meta"><span>{point.score} БАЛЛОВ</span><span>РАДИУС {point.activation_radius} М</span></div>{teamProgress.find(item => item.checkpoint_id === point.id)?.is_completed ? <p className="map-hint">✓ ТОЧКА ПРОЙДЕНА — ФОТОГРАФИЯ ОДОБРЕНА СУДЬЁЙ</p> : teamProgress.find(item => item.checkpoint_id === point.id)?.submission_status === 'pending' ? <p className="map-hint">ФОТОГРАФИЯ НА ПРОВЕРКЕ У СУДЬИ. Следующая точка откроется после одобрения.</p> : <form className="editor-form team-submit-form" onSubmit={event => submitCheckpoint(event, point)}><label>ФОТОГРАФИЯ ВЫПОЛНЕННОГО ЗАДАНИЯ<input required type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" /></label><label>КОММЕНТАРИЙ (НЕОБЯЗАТЕЛЬНО)<textarea name="comment" rows="2" placeholder="Добавь пояснение к фотографии" /></label><button className="primary-button compact" type="submit" disabled={submissionBusyId === point.id}>{submissionBusyId === point.id ? 'ОТПРАВЛЯЕМ…' : 'ОТПРАВИТЬ НА ПРОВЕРКУ'}</button>{teamProgress.find(item => item.checkpoint_id === point.id)?.submission_status === 'rejected' && <p className="join-error" role="status">Судья отклонил фотографию. Исправь задание и отправь фото повторно.</p>}{submissionMessages[point.id] && <p className="join-error" role="status">{submissionMessages[point.id]}</p>}</form>}</div>
+                  <div className="team-task-content"><div className="section-kicker">КОНТРОЛЬНАЯ ТОЧКА</div><h3>{point.title}</h3><p>{point.task_description || 'Задание для этой точки пока не добавлено.'}</p><div className="team-task-meta"><span>{point.score} БАЛЛОВ</span><span>РАДИУС {point.activation_radius} М</span></div>{(() => { const pointIndex = (teamSession.checkpoints || []).findIndex(item => item.id === point.id); const previousPoint = pointIndex > 0 ? teamSession.checkpoints[pointIndex - 1] : null; const locationVisible = pointIndex === 0 || Boolean(previousPoint?.reveal_next_location); return locationVisible && !teamProgress.find(item => item.checkpoint_id === point.id)?.is_completed ? <p className="map-hint">ГЕОЛОКАЦИЯ ТОЧКИ: {point.latitude}, {point.longitude}</p> : !teamProgress.find(item => item.checkpoint_id === point.id)?.is_completed ? <p className="map-hint">Геолокация этой точки пока скрыта организатором.</p> : null })()}{teamProgress.find(item => item.checkpoint_id === point.id)?.is_completed ? <p className="map-hint">✓ ТОЧКА ПРОЙДЕНА — ФОТОГРАФИЯ ОДОБРЕНА СУДЬЁЙ</p> : teamProgress.find(item => item.checkpoint_id === point.id)?.submission_status === 'pending' ? <p className="map-hint">ФОТОГРАФИЯ НА ПРОВЕРКЕ У СУДЬИ. Следующая точка откроется после одобрения.</p> : <form className="editor-form team-submit-form" onSubmit={event => submitCheckpoint(event, point)}><label>ФОТОГРАФИЯ ВЫПОЛНЕННОГО ЗАДАНИЯ<input required type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" /></label><label>КОММЕНТАРИЙ (НЕОБЯЗАТЕЛЬНО)<textarea name="comment" rows="2" placeholder="Добавь пояснение к фотографии" /></label><button className="primary-button compact" type="submit" disabled={submissionBusyId === point.id}>{submissionBusyId === point.id ? 'ОТПРАВЛЯЕМ…' : 'ОТПРАВИТЬ НА ПРОВЕРКУ'}</button>{teamProgress.find(item => item.checkpoint_id === point.id)?.submission_status === 'rejected' && <p className="join-error" role="status">Судья отклонил фотографию. Исправь задание и отправь фото повторно.</p>}{submissionMessages[point.id] && <p className="join-error" role="status">{submissionMessages[point.id]}</p>}</form>}</div>
                 </article>
               ))}
             </div>
@@ -1018,7 +1025,7 @@ function App() {
                   <label>Название точки<input required value={pointForm.title} onChange={e => setPointForm({ ...pointForm, title: e.target.value })} placeholder="Например, Старт" /></label>
                   <div className="form-row"><label>Широта<input required type="number" step="any" value={pointForm.latitude} onChange={e => setPointForm({ ...pointForm, latitude: e.target.value })} placeholder="55.7500" /></label><label>Долгота<input required type="number" step="any" value={pointForm.longitude} onChange={e => setPointForm({ ...pointForm, longitude: e.target.value })} placeholder="37.6200" /></label></div>
                   <label>Задание<textarea value={pointForm.task_description} onChange={e => setPointForm({ ...pointForm, task_description: e.target.value })} placeholder="Что должна сделать команда?" /></label>
-                  <div className="form-row"><label>Баллы<input type="number" min="0" value={pointForm.score} onChange={e => setPointForm({ ...pointForm, score: e.target.value })} /></label><label>Радиус активации, м<input type="number" min="10" max="1000" value={pointForm.activation_radius} onChange={e => setPointForm({ ...pointForm, activation_radius: e.target.value })} /></label></div>
+                  <div className="form-row"><label>Баллы<input type="number" min="0" value={pointForm.score} onChange={e => setPointForm({ ...pointForm, score: e.target.value })} /></label><label>Радиус активации, м<input type="number" min="10" max="1000" value={pointForm.activation_radius} onChange={e => setPointForm({ ...pointForm, activation_radius: e.target.value })} /></label></div><label className="checkbox-label"><input type="checkbox" checked={pointForm.reveal_next_location} onChange={e => setPointForm({ ...pointForm, reveal_next_location: e.target.checked })} /> ПОСЛЕ ВЫПОЛНЕНИЯ ЭТОЙ ТОЧКИ ПОКАЗАТЬ КОМАНДЕ ГЕОЛОКАЦИЮ СЛЕДУЮЩЕЙ</label>
                   <button className="primary-button" disabled={saving}>{saving ? 'СОХРАНЯЕМ…' : editingPointId ? 'СОХРАНИТЬ ИЗМЕНЕНИЯ' : 'СОХРАНИТЬ ТОЧКУ'}</button><button type="button" className="row-action" onClick={() => { setShowPointForm(false); setEditingPointId(null); setPointForm({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 }) }}>ОТМЕНА</button>
                 </form>}
                 {!isJudge && <><section className="map-panel">
