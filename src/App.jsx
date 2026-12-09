@@ -31,6 +31,11 @@ function App() {
   const [reviewSubmissions, setReviewSubmissions] = useState([])
   const [reviewLoading, setReviewLoading] = useState(false)
   const [reviewError, setReviewError] = useState('')
+  const [liveLocations, setLiveLocations] = useState([])
+  const [liveLoading, setLiveLoading] = useState(false)
+  const [liveError, setLiveError] = useState('')
+  const liveMapElementRef = useRef(null)
+  const liveMapInstanceRef = useRef(null)
   const [judgeEmail, setJudgeEmail] = useState('')
   const [judgeBusy, setJudgeBusy] = useState(false)
   const [organizationMembers, setOrganizationMembers] = useState([])
@@ -160,6 +165,112 @@ function App() {
       if (teamMapInstanceRef.current === map) teamMapInstanceRef.current = null
     }
   }, [teamSession?.game?.id, teamSession?.checkpoints])
+
+  useEffect(() => {
+    if (!teamSession || !teamAccessToken) return
+    if (!navigator.geolocation) {
+      setTeamError('Это устройство не поддерживает определение местоположения.')
+      return
+    }
+    const watchId = navigator.geolocation.watchPosition(
+      async position => {
+        const { latitude, longitude, accuracy } = position.coords
+        const { error } = await supabase.rpc('update_carvibe_team_location', {
+          p_access_token: teamAccessToken,
+          p_latitude: latitude,
+          p_longitude: longitude,
+          p_accuracy: accuracy
+        })
+        if (error) setTeamError('Не удалось передать GPS: ' + error.message)
+        else setTeamError('')
+      },
+      error => setTeamError(error.code === 1
+        ? 'Разреши доступ к геопозиции в настройках браузера.'
+        : 'Не удалось определить GPS. Проверь геолокацию устройства.'),
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 }
+    )
+    return () => navigator.geolocation.clearWatch(watchId)
+  }, [teamSession?.team?.id, teamAccessToken])
+
+  async function loadLiveLocations(game) {
+    if (!game?.id) return
+    setLiveLoading(true)
+    setLiveError('')
+    try {
+      const { data: locations, error } = await supabase
+        .from('team_locations')
+        .select('id, team_id, latitude, longitude, accuracy, recorded_at')
+        .eq('game_id', game.id)
+        .order('recorded_at', { ascending: false })
+      if (error) throw error
+      const latestByTeam = new Map()
+      for (const location of locations || []) {
+        if (!latestByTeam.has(location.team_id)) latestByTeam.set(location.team_id, location)
+      }
+      const latest = [...latestByTeam.values()]
+      const ids = latest.map(item => item.team_id)
+      const { data: teams, error: teamsError } = ids.length
+        ? await supabase.from('teams').select('id, team_name').in('id', ids)
+        : { data: [], error: null }
+      if (teamsError) throw teamsError
+      const names = Object.fromEntries((teams || []).map(team => [team.id, team.team_name]))
+      setLiveLocations(latest.map(item => ({ ...item, team_name: names[item.team_id] || 'Команда' })))
+    } catch (error) {
+      setLiveError(error.message || 'Не удалось загрузить GPS-команды')
+    } finally {
+      setLiveLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!isJudge || !selectedGame?.id) {
+      setLiveLocations([])
+      return
+    }
+    loadLiveLocations(selectedGame)
+    const timer = window.setInterval(() => loadLiveLocations(selectedGame), 15000)
+    return () => window.clearInterval(timer)
+  }, [isJudge, selectedGame?.id])
+
+  useEffect(() => {
+    if (!isJudge || !selectedGame?.id || !liveMapElementRef.current) return
+    const map = L.map(liveMapElementRef.current, { scrollWheelZoom: false })
+    liveMapInstanceRef.current = map
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19
+    }).addTo(map)
+    const timer = window.setTimeout(() => map.invalidateSize(), 100)
+    return () => {
+      window.clearTimeout(timer)
+      map.remove()
+      if (liveMapInstanceRef.current === map) liveMapInstanceRef.current = null
+    }
+  }, [isJudge, selectedGame?.id])
+
+  useEffect(() => {
+    const map = liveMapInstanceRef.current
+    if (!map) return
+    map.eachLayer(layer => {
+      if (layer instanceof L.CircleMarker) map.removeLayer(layer)
+    })
+    const points = liveLocations.filter(item =>
+      Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude))
+    )
+    points.forEach(item => {
+      const marker = L.circleMarker([Number(item.latitude), Number(item.longitude)], {
+        radius: 9, color: '#06202a', weight: 2, fillColor: '#00e0a4', fillOpacity: 1
+      }).addTo(map)
+      marker.bindPopup('<strong>' + String(item.team_name || 'Команда').replace(/[<>&]/g, '') +
+        '</strong><br>' + new Date(item.recorded_at).toLocaleString('ru-RU'))
+    })
+    if (points.length) {
+      const bounds = L.latLngBounds(points.map(item => [Number(item.latitude), Number(item.longitude)]))
+      map.fitBounds(bounds, { padding: [35, 35], maxZoom: 15 })
+    } else {
+      map.setView([55.7500, 37.6200], 11)
+    }
+  }, [liveLocations])
 
   async function loadWorkspace(currentUser) {
     try {
@@ -664,6 +775,8 @@ function App() {
             <section className="map-panel">
               <div className="map-panel-heading"><div><div className="section-kicker">CARVIBE / GPS MAP</div><h3>КАРТА ТВОЕГО МАРШРУТА</h3></div><span>{teamSession.checkpoints?.length || 0} ТОЧЕК</span></div>
               <div ref={teamMapElementRef} className="organizer-map" />
+              {teamError && <p className="join-error" role="alert">{teamError}</p>}
+              <p className="map-hint">Для передачи координат разреши CarVibe доступ к геопозиции устройства.</p>
               <p className="map-hint">На карте отмечены контрольные точки автоквеста. Соблюдай правила дорожного движения.</p>
             </section>
             <div className="team-task-heading"><div className="section-kicker">ТВОИ ЗАДАНИЯ</div><h2>КОНТРОЛЬНЫЕ ТОЧКИ</h2></div>
@@ -784,6 +897,16 @@ function App() {
                   <p className="map-hint">Метки пронумерованы в порядке прохождения. Линия соединяет точки маршрута.</p>
                 </section>
                 <div className="point-list">{(selectedGame.points || []).length === 0 ? <div className="empty-state">На маршруте пока нет точек. Добавь первую GPS-метку.</div> : selectedGame.points.map((point, index) => <article className="point-row" key={point.id}><span className="point-index">{String(index + 1).padStart(2, '0')}</span><div><b>{point.title}</b><small>{point.latitude}, {point.longitude} · {point.score} баллов · радиус {point.activation_radius} м</small>{point.task_description && <p>{point.task_description}</p>}</div><button className="row-action" disabled={saving || index === 0} onClick={() => movePoint(index, -1)}>↑ ВЫШЕ</button><button className="row-action" disabled={saving || index === selectedGame.points.length - 1} onClick={() => movePoint(index, 1)}>↓ НИЖЕ</button><button className="row-action" onClick={() => startEditPoint(point)}>ИЗМЕНИТЬ</button><button className="row-action" disabled={saving} onClick={() => deletePoint(point)}>УДАЛИТЬ</button></article>)}</div></>}
+                {isJudge && <section className="map-panel review-panel">
+                  <div className="map-panel-heading">
+                    <div><div className="section-kicker">CARVIBE / LIVE TRACKING</div><h3>LIVE-КАРТА КОМАНД</h3></div>
+                    <button className="primary-button compact" type="button" onClick={() => loadLiveLocations(selectedGame)} disabled={liveLoading}>{liveLoading ? 'ОБНОВЛЯЕМ…' : 'ОБНОВИТЬ КАРТУ'}</button>
+                  </div>
+                  {liveError && <p className="join-error" role="alert">{liveError}</p>}
+                  <div ref={liveMapElementRef} className="organizer-map" />
+                  <p className="map-hint">Карта обновляется автоматически каждые 15 секунд. Координаты появятся, когда команды разрешат доступ к геопозиции.</p>
+                  <div className="point-list">{liveLocations.length ? liveLocations.map(item => <article className="point-row" key={item.team_id}><div><b>{item.team_name}</b><small>{Number(item.latitude).toFixed(5)}, {Number(item.longitude).toFixed(5)} · {new Date(item.recorded_at).toLocaleString('ru-RU')}</small></div></article>) : <div className="empty-state">Пока нет координат команд. Участники должны открыть кабинет команды и разрешить геолокацию.</div>}</div>
+                </section>}
                 <section className="map-panel review-panel">
                   <div className="map-panel-heading">
                     <div><div className="section-kicker">CARVIBE / JUDGE DESK</div><h3>ПРОВЕРКА ФОТОГРАФИЙ</h3></div>
