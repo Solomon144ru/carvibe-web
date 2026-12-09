@@ -413,7 +413,6 @@ function App() {
         .select('*')
         .eq('game_id', game.id)
         .order('created_at', { ascending: false })
-      if (isJudge) submissionsQuery = submissionsQuery.eq('status', 'pending')
       const { data: submissions, error } = await submissionsQuery
       if (error) throw error
 
