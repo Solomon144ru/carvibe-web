@@ -24,6 +24,7 @@ function App() {
   const [joinError, setJoinError] = useState('')
   const [teamAccessToken, setTeamAccessToken] = useState('')
   const [teamSession, setTeamSession] = useState(null)
+  const [teamProgress, setTeamProgress] = useState([])
   const [teamLoading, setTeamLoading] = useState(false)
   const [teamError, setTeamError] = useState('')
   const [submissionBusyId, setSubmissionBusyId] = useState(null)
@@ -55,6 +56,10 @@ function App() {
   const [editingPointId, setEditingPointId] = useState(null)
   const [gameForm, setGameForm] = useState({ title: '', city: '', description: '', max_teams: 50 })
   const [pointForm, setPointForm] = useState({ title: '', latitude: '', longitude: '', task_description: '', score: 10, activation_radius: 50 })
+  const visibleTeamCheckpoints = (teamSession?.checkpoints || []).filter(point => {
+    const progress = teamProgress.find(item => item.checkpoint_id === point.id)
+    return progress?.is_unlocked || progress?.is_completed
+  })
 
   useEffect(() => {
     let alive = true
@@ -134,7 +139,7 @@ function App() {
 
   useEffect(() => {
     if (!teamSession || !teamMapElementRef.current) return
-    const points = teamSession.checkpoints || []
+    const points = visibleTeamCheckpoints
     const validPoints = points.filter(point =>
       Number.isFinite(Number(point.latitude)) &&
       Number.isFinite(Number(point.longitude)) &&
@@ -169,7 +174,15 @@ function App() {
       map.remove()
       if (teamMapInstanceRef.current === map) teamMapInstanceRef.current = null
     }
-  }, [teamSession?.game?.id, teamSession?.checkpoints])
+  }, [teamSession?.game?.id, teamSession?.checkpoints, teamProgress])
+
+  useEffect(() => {
+    if (!teamSession || !teamAccessToken) return
+    const timer = window.setInterval(() => {
+      refreshTeamProgress(teamAccessToken)
+    }, 15000)
+    return () => window.clearInterval(timer)
+  }, [teamSession?.team?.id, teamAccessToken])
 
   useEffect(() => {
     if (!teamSession || !teamAccessToken) return
@@ -560,6 +573,11 @@ function App() {
       })
       if (error) throw error
       if (!data?.team || !data?.game) throw new Error('Команда не найдена или квест пока недоступен')
+      const { data: progress, error: progressError } = await supabase.rpc('get_carvibe_team_progress', {
+        p_access_token: token.trim()
+      })
+      if (progressError) throw progressError
+      setTeamProgress(Array.isArray(progress) ? progress : [])
       setTeamSession(data)
       setTeamAccessToken(token.trim())
       setJoinedTeam(null)
@@ -568,6 +586,19 @@ function App() {
     } finally {
       setTeamLoading(false)
     }
+  }
+
+  async function refreshTeamProgress(token = teamAccessToken) {
+    if (!token) return
+    const { data, error } = await supabase.rpc('get_carvibe_team_progress', {
+      p_access_token: token
+    })
+    if (error) {
+      setTeamError(error.message || 'Не удалось обновить прогресс команды')
+      return
+    }
+    setTeamProgress(Array.isArray(data) ? data : [])
+    setTeamError('')
   }
 
   async function submitCheckpoint(event, point) {
@@ -604,6 +635,7 @@ function App() {
       })
       if (submitError) throw submitError
       setSubmissionMessages(previous => ({ ...previous, [point.id]: 'Фотография отправлена! Ожидает проверки судьёй.' }))
+      await refreshTeamProgress()
       form.reset()
     } catch (error) {
       setSubmissionMessages(previous => ({ ...previous, [point.id]: 'Не удалось отправить: ' + (error.message || 'ошибка') }))
@@ -673,6 +705,7 @@ function App() {
 
   async function signOutTeam() {
     setTeamSession(null)
+    setTeamProgress([])
     setTeamAccessToken('')
     setTeamError('')
   }
@@ -867,10 +900,10 @@ function App() {
               <div className="section-kicker">ТВОЯ КОМАНДА</div>
               <h2>{teamSession.team.team_name}</h2>
               <p>{teamSession.game.description || 'Добро пожаловать в автоквест! Изучи маршрут и задания.'}</p>
-              <div className="team-progress"><b>{teamSession.checkpoints?.length || 0}</b><span>ТОЧЕК НА МАРШРУТЕ</span></div>
+              <div className="team-progress"><b>{teamProgress.filter(item => item.is_completed).length}/{teamSession.checkpoints?.length || 0}</b><span>ТОЧЕК ПРОЙДЕНО</span></div>
             </div>
             <section className="map-panel">
-              <div className="map-panel-heading"><div><div className="section-kicker">CARVIBE / GPS MAP</div><h3>КАРТА ТВОЕГО МАРШРУТА</h3></div><span>{teamSession.checkpoints?.length || 0} ТОЧЕК</span></div>
+              <div className="map-panel-heading"><div><div className="section-kicker">CARVIBE / GPS MAP</div><h3>КАРТА ТВОЕГО МАРШРУТА</h3></div><span>{visibleTeamCheckpoints.length} ИЗ {teamSession.checkpoints?.length || 0} ТОЧЕК ОТКРЫТО</span></div>
               <div ref={teamMapElementRef} className="organizer-map" />
               {teamError && <p className="join-error" role="alert">{teamError}</p>}
               <p className="map-hint">Для передачи координат разреши CarVibe доступ к геопозиции устройства.</p>
@@ -878,10 +911,10 @@ function App() {
             </section>
             <div className="team-task-heading"><div className="section-kicker">ТВОИ ЗАДАНИЯ</div><h2>КОНТРОЛЬНЫЕ ТОЧКИ</h2></div>
             <div className="team-task-list">
-              {(teamSession.checkpoints || []).length === 0 ? <div className="empty-state">Организатор ещё не добавил контрольные точки.</div> : teamSession.checkpoints.map((point, index) => (
+              {(teamSession.checkpoints || []).length === 0 ? <div className="empty-state">Организатор ещё не добавил контрольные точки.</div> : visibleTeamCheckpoints.map((point, index) => (
                 <article className="team-task-card" key={point.id}>
                   <div className="team-task-number">{String(index + 1).padStart(2, '0')}</div>
-                  <div className="team-task-content"><div className="section-kicker">КОНТРОЛЬНАЯ ТОЧКА</div><h3>{point.title}</h3><p>{point.task_description || 'Задание для этой точки пока не добавлено.'}</p><div className="team-task-meta"><span>{point.score} БАЛЛОВ</span><span>РАДИУС {point.activation_radius} М</span></div><form className="editor-form team-submit-form" onSubmit={event => submitCheckpoint(event, point)}><label>ФОТОГРАФИЯ ВЫПОЛНЕННОГО ЗАДАНИЯ<input required type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" /></label><label>КОММЕНТАРИЙ (НЕОБЯЗАТЕЛЬНО)<textarea name="comment" rows="2" placeholder="Добавь пояснение к фотографии" /></label><button className="primary-button compact" type="submit" disabled={submissionBusyId === point.id}>{submissionBusyId === point.id ? 'ОТПРАВЛЯЕМ…' : 'ОТПРАВИТЬ НА ПРОВЕРКУ'}</button>{submissionMessages[point.id] && <p className="join-error" role="status">{submissionMessages[point.id]}</p>}</form></div>
+                  <div className="team-task-content"><div className="section-kicker">КОНТРОЛЬНАЯ ТОЧКА</div><h3>{point.title}</h3><p>{point.task_description || 'Задание для этой точки пока не добавлено.'}</p><div className="team-task-meta"><span>{point.score} БАЛЛОВ</span><span>РАДИУС {point.activation_radius} М</span></div>{teamProgress.find(item => item.checkpoint_id === point.id)?.is_completed ? <p className="map-hint">✓ ТОЧКА ПРОЙДЕНА — ФОТОГРАФИЯ ОДОБРЕНА СУДЬЁЙ</p> : teamProgress.find(item => item.checkpoint_id === point.id)?.submission_status === 'pending' ? <p className="map-hint">ФОТОГРАФИЯ НА ПРОВЕРКЕ У СУДЬИ. Следующая точка откроется после одобрения.</p> : <form className="editor-form team-submit-form" onSubmit={event => submitCheckpoint(event, point)}><label>ФОТОГРАФИЯ ВЫПОЛНЕННОГО ЗАДАНИЯ<input required type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" /></label><label>КОММЕНТАРИЙ (НЕОБЯЗАТЕЛЬНО)<textarea name="comment" rows="2" placeholder="Добавь пояснение к фотографии" /></label><button className="primary-button compact" type="submit" disabled={submissionBusyId === point.id}>{submissionBusyId === point.id ? 'ОТПРАВЛЯЕМ…' : 'ОТПРАВИТЬ НА ПРОВЕРКУ'}</button>{teamProgress.find(item => item.checkpoint_id === point.id)?.submission_status === 'rejected' && <p className="join-error" role="status">Судья отклонил фотографию. Исправь задание и отправь фото повторно.</p>}{submissionMessages[point.id] && <p className="join-error" role="status">{submissionMessages[point.id]}</p>}</form>}</div>
                 </article>
               ))}
             </div>
