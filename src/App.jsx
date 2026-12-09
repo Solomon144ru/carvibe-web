@@ -192,6 +192,13 @@ function App() {
     return () => navigator.geolocation.clearWatch(watchId)
   }, [teamSession?.team?.id, teamAccessToken])
 
+  function getLiveStatus(recordedAt) {
+    const ageSeconds = Math.max(0, (Date.now() - new Date(recordedAt).getTime()) / 1000)
+    if (ageSeconds <= 60) return { label: 'АКТИВНА', color: '#00e0a4' }
+    if (ageSeconds <= 300) return { label: 'ДАВНО НЕ ОБНОВЛЯЛАСЬ', color: '#ffb020' }
+    return { label: 'НЕТ СИГНАЛА GPS', color: '#ff5b6b' }
+  }
+
   async function loadLiveLocations(game) {
     if (!game?.id) return
     setLiveLoading(true)
@@ -258,11 +265,12 @@ function App() {
       Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude))
     )
     points.forEach(item => {
+      const status = getLiveStatus(item.recorded_at)
       const marker = L.circleMarker([Number(item.latitude), Number(item.longitude)], {
-        radius: 9, color: '#06202a', weight: 2, fillColor: '#00e0a4', fillOpacity: 1
+        radius: 9, color: '#06202a', weight: 2, fillColor: status.color, fillOpacity: 1
       }).addTo(map)
       marker.bindPopup('<strong>' + String(item.team_name || 'Команда').replace(/[<>&]/g, '') +
-        '</strong><br>' + new Date(item.recorded_at).toLocaleString('ru-RU'))
+        '</strong><br>' + status.label + '<br>' + new Date(item.recorded_at).toLocaleString('ru-RU'))
     })
     if (points.length) {
       const bounds = L.latLngBounds(points.map(item => [Number(item.latitude), Number(item.longitude)]))
@@ -905,7 +913,7 @@ function App() {
                   {liveError && <p className="join-error" role="alert">{liveError}</p>}
                   <div ref={liveMapElementRef} className="organizer-map" />
                   <p className="map-hint">Карта обновляется автоматически каждые 15 секунд. Координаты появятся, когда команды разрешат доступ к геопозиции.</p>
-                  <div className="point-list">{liveLocations.length ? liveLocations.map(item => <article className="point-row" key={item.team_id}><div><b>{item.team_name}</b><small>{Number(item.latitude).toFixed(5)}, {Number(item.longitude).toFixed(5)} · {new Date(item.recorded_at).toLocaleString('ru-RU')}</small></div></article>) : <div className="empty-state">Пока нет координат команд. Участники должны открыть кабинет команды и разрешить геолокацию.</div>}</div>
+                  <div className="point-list">{liveLocations.length ? liveLocations.map(item => { const status = getLiveStatus(item.recorded_at); return <article className="point-row" key={item.team_id}><div><b>{item.team_name}</b><small>{Number(item.latitude).toFixed(5)}, {Number(item.longitude).toFixed(5)} · {new Date(item.recorded_at).toLocaleString('ru-RU')}</small></div><span style={{ color: status.color, border: '1px solid ' + status.color, borderRadius: 999, padding: '5px 9px', fontSize: 11, fontWeight: 800, whiteSpace: 'nowrap' }}>{status.label}</span></article>}) : <div className="empty-state">Пока нет координат команд. Участники должны открыть кабинет команды и разрешить геолокацию.</div>}</div>
                 </section>}
                 <section className="map-panel review-panel">
                   <div className="map-panel-heading">
