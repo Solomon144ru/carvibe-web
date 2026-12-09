@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "CarVibe — автомобильные квесты",
+  "short_name": "CarVibe",
+  "description": "Создавай автомобильные квесты, проходи маршруты и управляй командами.",
+  "lang": "ru",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#080d13",
+  "theme_color": "#080d13",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
