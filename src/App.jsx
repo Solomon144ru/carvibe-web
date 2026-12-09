@@ -204,6 +204,37 @@ function App() {
     return { label: 'НЕТ СИГНАЛА GPS', color: '#ff5b6b' }
   }
 
+  function getTeamRouteStats(points) {
+    if (!points?.length) return { distance: '—', duration: '—', lastActivity: '—' }
+    const toRad = value => value * Math.PI / 180
+    let distanceMeters = 0
+    for (let i = 1; i < points.length; i += 1) {
+      const previous = points[i - 1]
+      const current = points[i]
+      const lat1 = Number(previous.latitude)
+      const lat2 = Number(current.latitude)
+      const deltaLat = toRad(lat2 - lat1)
+      const deltaLon = toRad(Number(current.longitude) - Number(previous.longitude))
+      const a = Math.sin(deltaLat / 2) ** 2
+        + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(deltaLon / 2) ** 2
+      const segmentMeters = 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+      if (segmentMeters >= 5) distanceMeters += segmentMeters
+    }
+    const firstTime = new Date(points[0].recorded_at).getTime()
+    const lastPoint = points[points.length - 1]
+    const lastTime = new Date(lastPoint.recorded_at).getTime()
+    const totalMinutes = Math.max(0, Math.floor((lastTime - firstTime) / 60000))
+    const hours = Math.floor(totalMinutes / 60)
+    const minutes = totalMinutes % 60
+    return {
+      distance: distanceMeters >= 1000
+        ? (distanceMeters / 1000).toFixed(2) + ' км'
+        : Math.round(distanceMeters) + ' м',
+      duration: hours ? hours + ' ч ' + minutes + ' мин' : minutes + ' мин',
+      lastActivity: new Date(lastPoint.recorded_at).toLocaleString('ru-RU')
+    }
+  }
+
   async function loadTeamLocationHistory(team) {
     if (!selectedGame?.id || !team?.team_id) return
     setLiveHistoryLoading(true)
@@ -967,7 +998,12 @@ function App() {
                   <div className="point-list">{liveLocations.length ? liveLocations.map(item => { const status = getLiveStatus(item.recorded_at); return <article className="point-row" key={item.team_id}><div><b>{item.team_name}</b><small>{Number(item.latitude).toFixed(5)}, {Number(item.longitude).toFixed(5)} · {new Date(item.recorded_at).toLocaleString('ru-RU')}</small></div><span style={{ color: status.color, border: '1px solid ' + status.color, borderRadius: 999, padding: '5px 9px', fontSize: 11, fontWeight: 800, whiteSpace: 'nowrap' }}>{status.label}</span><button className="row-action" type="button" onClick={() => loadTeamLocationHistory(item)} disabled={liveHistoryLoading}>{liveHistoryTeam?.team_id === item.team_id && liveHistoryLoading ? 'ЗАГРУЖАЕМ…' : 'ИСТОРИЯ'}</button></article>}) : <div className="empty-state">Пока нет координат команд. Участники должны открыть кабинет команды и разрешить геолокацию.</div>}</div>
                   {liveHistoryTeam && <div style={{ marginTop: 14, padding: 14, border: '1px solid rgba(54,163,255,.35)', borderRadius: 12 }}>
                     <div className="map-panel-heading"><div><b>МАРШРУТ: {liveHistoryTeam.team_name}</b><small>{liveHistoryPoints.length} сохранённых GPS-точек</small></div><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{liveHistoryPoints.length > 1 && <button className="primary-button compact" type="button" onClick={() => setLiveHistoryViewOnly(value => !value)}>{liveHistoryViewOnly ? 'ВЕРНУТЬ LIVE-МЕТКИ' : 'ПОКАЗАТЬ ВЕСЬ МАРШРУТ'}</button>}<button className="row-action" type="button" onClick={() => { setLiveHistoryTeam(null); setLiveHistoryPoints([]); setLiveHistoryViewOnly(false) }}>СБРОСИТЬ</button></div></div>
-                    {liveHistoryLoading ? <p className="map-hint">Загружаем историю перемещения…</p> : liveHistoryPoints.length > 0 ? <p className="map-hint">Синяя линия показывает сохранённый маршрут. Период: {new Date(liveHistoryPoints[0].recorded_at).toLocaleString('ru-RU')} — {new Date(liveHistoryPoints[liveHistoryPoints.length - 1].recorded_at).toLocaleString('ru-RU')}.</p> : <p className="map-hint">Для этой команды пока нет сохранённой истории GPS.</p>}
+                    {liveHistoryPoints.length > 0 && (() => { const stats = getTeamRouteStats(liveHistoryPoints); return <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, margin: '12px 0' }}>
+                      <div className="stat-card"><small>ПРОЙДЕНО</small><strong>{stats.distance}</strong></div>
+                      <div className="stat-card"><small>ВРЕМЯ В ПУТИ</small><strong>{stats.duration}</strong></div>
+                      <div className="stat-card"><small>ПОСЛЕДНЯЯ АКТИВНОСТЬ</small><strong style={{ fontSize: 12 }}>{stats.lastActivity}</strong></div>
+                    </div> })()}
+                    {liveHistoryLoading ? <p className="map-hint">Загружаем историю перемещения…</p> : liveHistoryPoints.length > 0 ? <p className="map-hint">Синяя линия показывает сохранённый маршрут. Период: {new Date(liveHistoryPoints[0].recorded_at).toLocaleString('ru-RU')} — {new Date(liveHistoryPoints[liveHistoryPoints.length - 1].recorded_at).toLocaleString('ru-RU')}. Расстояние приблизительное; GPS-погрешность менее 5 м на отрезке не учитывается.</p> : <p className="map-hint">Для этой команды пока нет сохранённой истории GPS.</p>}
                   </div>}
                 </section>}
                 <section className="map-panel review-panel">
