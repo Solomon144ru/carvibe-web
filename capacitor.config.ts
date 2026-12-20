@@ -5,6 +5,12 @@ const config: CapacitorConfig = {
   appName: 'CarVibe',
   webDir: 'dist',
   bundledWebRuntime: false,
+  // Load the same hosted CarVibe site that is confirmed to work in Chrome.
+  // This avoids relying on the bundled local web assets while diagnosing Android startup.
+  server: {
+    url: 'https://carvibe-web.vercel.app',
+    cleartext: false,
+  },
   android: {
     allowMixedContent: false,
   },
