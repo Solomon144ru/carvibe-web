@@ -17,7 +17,10 @@
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
     <script>
-      if ('serviceWorker' in navigator) {
+      // Service workers are useful for the installed website, but are not needed
+      // inside the native Capacitor Android WebView.
+      const isNativeApp = Boolean(window.Capacitor?.isNativePlatform?.());
+      if (!isNativeApp && 'serviceWorker' in navigator) {
         window.addEventListener('load', () => {
           navigator.serviceWorker.register('/sw.js').catch((error) => {
             console.error('CarVibe offline support registration failed:', error);
